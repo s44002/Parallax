@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from . import lenovo, paths, reshade
-from .library import Game, patch_reshade_ini
+from .library import Game, patch_reshade_ini, sanitize_preset
 
 log = logging.getLogger(__name__)
 
@@ -89,6 +89,9 @@ def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
             raise InjectError(f"Profile file missing: {src}")
         sources[name] = src
     patch_reshade_ini(sources["ReShade.ini"])
+    repaired = sanitize_preset(sources["ReShadePreset.ini"])
+    if repaired:
+        log.info("Repaired 3D pipeline settings in %s profile: %s", game.id, ", ".join(repaired))
     sources[game.proxy_dll] = _reshade_dll(pl)
 
     backup_dir = game_dir / paths.BACKUP_DIR_NAME
@@ -126,6 +129,10 @@ def sync_back(game: Game) -> None:
             try:
                 shutil.copyfile(src, game.profile_dir / name)
                 log.info("Synced %s back to profile", name)
+                if name == "ReShadePreset.ini":
+                    repaired = sanitize_preset(game.profile_dir / name)
+                    if repaired:
+                        log.info("Kept the 3D pipeline intact while saving (%s)", ", ".join(repaired))
             except OSError as exc:
                 log.warning("Could not sync %s: %s", name, exc)
 

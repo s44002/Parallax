@@ -153,6 +153,53 @@ def patch_reshade_ini(path: Path) -> None:
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+# GameBridge only switches the panel to 3D (lens + eye-tracking camera) when SuperDepth3D is enabled and
+# hands it a side-by-side pair; these values are pipeline plumbing, not taste, so they are never kept.
+PIPELINE_PRESET_VALUES = {"Stereoscopic_Mode": "0", "Depth_Map_View": "0"}
+DEFAULT_3D_TECHNIQUE = "SuperDepth3D@SuperDepth3D.fx"
+
+
+def sanitize_preset(path: Path) -> list[str]:
+    """Undo settings that silently break GameBridge (3D effect off, non-SBS output, depth view left on).
+
+    Returns the keys that were repaired so callers can log them.
+    """
+    if not path.exists():
+        return []
+    raw = path.read_text(encoding="utf-8", errors="ignore")
+    had_bom = raw.startswith("﻿")
+    lines = raw.lstrip("﻿").splitlines()
+    fixed: list[str] = []
+    technique = DEFAULT_3D_TECHNIQUE
+    for line in lines:
+        key, _, value = line.partition("=")
+        if key.strip() == "TechniqueSorting":
+            sd3d = [t.strip() for t in value.split(",") if t.strip().startswith("SuperDepth3D")]
+            if sd3d:
+                technique = sd3d[0]
+    has_techniques = False
+    for i, line in enumerate(lines):
+        key, sep, value = line.partition("=")
+        key = key.strip()
+        if not sep:
+            continue
+        if key == "Techniques":
+            has_techniques = True
+            active = [t.strip() for t in value.split(",") if t.strip()]
+            if not any(t.startswith("SuperDepth3D") for t in active):
+                lines[i] = "Techniques=" + ",".join([technique, *active])
+                fixed.append("Techniques")
+        elif key in PIPELINE_PRESET_VALUES and value.strip() != PIPELINE_PRESET_VALUES[key]:
+            lines[i] = f"{key}={PIPELINE_PRESET_VALUES[key]}"
+            fixed.append(key)
+    if not has_techniques:
+        lines.insert(0, f"Techniques={technique}")
+        fixed.append("Techniques")
+    if fixed or had_bom:
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return fixed
+
+
 def create_profile(game: Game, overwrite: bool = False) -> None:
     """Seed the game's profile folder from its Lenovo template preset."""
     paths.ensure_data_dirs()
