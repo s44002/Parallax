@@ -54,7 +54,7 @@ EXE_TO_PRESET = {
 
 HOTKEY_LABELS = {
     "KeyThreeD": "Toggle 3D",
-    "KeyOverlay": "Toggle overlay",
+    "KeyOverlay": "Lenovo's mini panel",
     "KeyDepthIncre": "Depth +",
     "KeyDepthDecre": "Depth -",
     "KeyPopoutIncre": "Pop-out +",

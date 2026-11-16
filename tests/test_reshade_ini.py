@@ -17,6 +17,13 @@ def test_lenovo_home_key_moves_to_insert(tmp_path):
     assert f"IntermediateCachePath={paths.RESHADE_CACHE_DIR}" in text
 
 
+def test_plain_insert_from_older_parallax_moves_to_shift_insert(tmp_path):
+    # Plain Insert now belongs to the Parallax panel add-on.
+    text = _ini(tmp_path, "[GENERAL]\n[INPUT]\nKeyOverlay=45,0,0,0\n")
+    assert OVERLAY_KEY == "45,0,1,0"
+    assert f"KeyOverlay={OVERLAY_KEY}" in text
+
+
 def test_user_chosen_overlay_key_is_kept(tmp_path):
     text = _ini(tmp_path, "[GENERAL]\n[INPUT]\nKeyOverlay=113,0,0,0\n")
     assert "KeyOverlay=113,0,0,0" in text

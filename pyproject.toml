@@ -17,3 +17,6 @@ parallax-cli = "parallax.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["parallax*"]
+
+[tool.setuptools.package-data]
+parallax = ["payload/*.addon64"]

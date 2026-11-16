@@ -21,6 +21,9 @@ LOG_DIR = DATA_DIR / "logs"
 RESHADE_CACHE_DIR = DATA_DIR / "cache" / "reshade"
 OFFICIAL_RESHADE_DIR = DATA_DIR / "reshade"
 
+# Parallax's own in-game panel (ReShade add-on, built from addon/ParallaxPanel.cpp)
+PANEL_ADDON = Path(__file__).resolve().parent / "payload" / "Parallax.addon64"
+
 MANIFEST_NAME = ".parallax-manifest.json"
 BACKUP_DIR_NAME = ".parallax-backup"
 

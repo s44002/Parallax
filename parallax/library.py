@@ -106,8 +106,10 @@ class Library:
         self.save()
 
 
-OVERLAY_KEY = "45,0,0,0"  # Insert; Lenovo ships Home, which needs Fn on the Legion keyboard
-_LENOVO_OVERLAY_KEY = "36,0,0,0"
+# Plain Insert opens Parallax's own panel; ReShade's full menu moves to Shift+Insert.
+# Lenovo ships Home (needs Fn on the Legion keyboard); earlier Parallax builds used plain Insert.
+OVERLAY_KEY = "45,0,1,0"
+_PREVIOUS_OVERLAY_KEYS = ("36,0,0,0", "45,0,0,0")
 
 
 def patch_reshade_ini(path: Path) -> None:
@@ -122,7 +124,7 @@ def patch_reshade_ini(path: Path) -> None:
         },
         "INPUT": {"KeyOverlay": OVERLAY_KEY},
     }
-    keep_if_customised = {"KeyOverlay": _LENOVO_OVERLAY_KEY}
+    keep_if_customised = {"KeyOverlay": _PREVIOUS_OVERLAY_KEYS}
     seen = set()
     section = ""
     for i, line in enumerate(lines):
@@ -137,7 +139,7 @@ def patch_reshade_ini(path: Path) -> None:
         if key not in wanted:
             continue
         seen.add(key)
-        if key in keep_if_customised and value not in ("", keep_if_customised[key]):
+        if key in keep_if_customised and value not in ("", wanted[key], *keep_if_customised[key]):
             continue
         lines[i] = f"{key}={wanted[key]}"
     for section, values in forced.items():

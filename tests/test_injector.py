@@ -26,6 +26,9 @@ def test_round_trip(monkeypatch=None):
         injector.install(game, MODE_SESSION)
         expected = {"GameBridge.addon", "SuperDepth3D.fx", "boe_ET_Predict.dll", "Runtime_BOE_18NBSDK_ETDX.dll",
                     "Hotkey.ini", "dxgi.dll", *lenovo.PROFILE_FILES}
+        pl = lenovo.payload()
+        if injector._reshade_dll(pl) != pl.reshade_dll:
+            expected.add(paths.PANEL_ADDON.name)  # Parallax panel rides along with official ReShade
         present = {p.name for p in game_dir.iterdir()}
         assert expected <= present, expected - present
         assert (game_dir / "dxgi.dll").stat().st_size > 1_000_000, "ReShade should replace the old dxgi.dll"

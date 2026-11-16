@@ -93,6 +93,9 @@ def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
     if repaired:
         log.info("Repaired 3D pipeline settings in %s profile: %s", game.id, ", ".join(repaired))
     sources[game.proxy_dll] = _reshade_dll(pl)
+    # The panel links against the official build's Dear ImGui; Lenovo's stripped ReShade can't host it.
+    if sources[game.proxy_dll] != pl.reshade_dll and paths.PANEL_ADDON.exists():
+        sources[paths.PANEL_ADDON.name] = paths.PANEL_ADDON
 
     backup_dir = game_dir / paths.BACKUP_DIR_NAME
     backups = dict(existing.get("backups", {})) if existing else {}

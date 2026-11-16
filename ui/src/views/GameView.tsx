@@ -211,8 +211,12 @@ function Controls() {
       <SectionLabel>While you play</SectionLabel>
       <div className="space-y-2.5">
         <div className="flex items-center justify-between text-[13px]">
-          <span className="text-white/70">Every 3D parameter (ReShade)</span>
+          <span className="text-white/90">Parallax 3D panel</span>
           <Kbd>Insert</Kbd>
+        </div>
+        <div className="flex items-center justify-between text-[13px]">
+          <span className="text-white/70">Full ReShade menu</span>
+          <span className="flex gap-1"><Kbd>Shift</Kbd><Kbd>Insert</Kbd></span>
         </div>
         {boot?.hotkeys.map((h) => (
           <div key={h.action} className="flex items-center justify-between text-[13px]">
