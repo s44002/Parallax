@@ -126,7 +126,7 @@ export function LibraryView() {
 
       {spotlight && !query && filter === "all" && <Spotlight game={spotlight} />}
 
-      <div className="mb-6 flex gap-2">
+      <div className="mb-6 flex flex-wrap gap-2">
         {filters.map((f) => {
           const count = games.filter(f.test).length;
           if (f.id !== "all" && count === 0) return null;
@@ -134,7 +134,7 @@ export function LibraryView() {
             <button
               key={f.id}
               onClick={() => setFilter(f.id)}
-              className={cn("relative h-9 rounded-full px-4 text-[12.5px] font-medium transition-colors", filter === f.id ? "text-ink-950" : "text-white/55 hover:text-white")}
+              className={cn("relative h-9 shrink-0 whitespace-nowrap rounded-full px-4 text-[12.5px] font-medium transition-colors", filter === f.id ? "text-ink-950" : "text-white/55 hover:text-white")}
             >
               {filter === f.id && (
                 <motion.span layoutId="filter-pill" className="absolute inset-0 rounded-full bg-white" transition={{ type: "spring", stiffness: 450, damping: 34 }} />
