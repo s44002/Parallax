@@ -15,6 +15,7 @@ from .scanner.heuristics import EXCLUDED_EXE
 
 log = logging.getLogger(__name__)
 POLL_SECONDS = 2
+ERROR_ELEVATION_REQUIRED = 740
 # Crash reporters, updaters and launchers living next to the game exe must not keep a session alive.
 _IGNORED_SIBLINGS = re.compile(EXCLUDED_EXE.pattern + r"|launcher", re.IGNORECASE)
 
@@ -54,7 +55,15 @@ def launch(game: Game) -> None:
     exe = Path(target)
     args = shlex.split(game.launch_args, posix=False) if game.launch_args else []
     log.info("Starting %s %s", exe, args)
-    subprocess.Popen([str(exe), *args], cwd=str(exe.parent), close_fds=True)
+    try:
+        subprocess.Popen([str(exe), *args], cwd=str(exe.parent), close_fds=True)
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != ERROR_ELEVATION_REQUIRED:
+            raise
+        # Games flagged "Run as administrator" (manifest or Compatibility tab) can only start through
+        # ShellExecute, which shows the UAC prompt instead of failing.
+        log.info("%s requires elevation; relaunching through the shell", exe.name)
+        os.startfile(str(exe), "open", subprocess.list2cmdline(args), str(exe.parent))
 
 
 def wait_for_session(game: Game, status: Callable[[str], None]) -> bool:
