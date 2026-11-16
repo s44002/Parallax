@@ -48,6 +48,8 @@ EXE_TO_PRESET = {
     "nierautomata": "NIER_AUTOMATA",
     "genshinimpact": "YuanShen",
     "yuanshen": "YuanShen",
+    # Same Decima engine and camera as the first game, so its tuned preset is the right start.
+    "ds2": "ds",
 }
 
 HOTKEY_LABELS = {

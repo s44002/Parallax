@@ -19,26 +19,30 @@ POLL_SECONDS = 2
 _IGNORED_SIBLINGS = re.compile(EXCLUDED_EXE.pattern + r"|launcher", re.IGNORECASE)
 
 
-def _game_processes(game: Game) -> list[psutil.Process]:
+ProcessSnapshot = list[tuple[str, str]]
+
+
+def process_snapshot() -> ProcessSnapshot:
+    """(lowercase name, lowercase exe folder) for every process; take once and test many games against it."""
+    snap = []
+    for proc in psutil.process_iter(["name", "exe"]):
+        try:
+            name = (proc.info.get("name") or "").lower()
+            exe = (proc.info.get("exe") or "").lower()
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        snap.append((name, os.path.dirname(exe) if exe else ""))
+    return snap
+
+
+def is_running(game: Game, snapshot: ProcessSnapshot | None = None) -> bool:
     """Any process running from the game's folder counts (covers ACValhalla vs ACValhalla_Plus etc.)."""
     game_dir = str(game.game_dir).lower()
     target_name = game.process_name.lower()
-    matches = []
-    for proc in psutil.process_iter(["name", "exe"]):
-        try:
-            exe = (proc.info.get("exe") or "").lower()
-            name = (proc.info.get("name") or "").lower()
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-        if name == target_name:
-            matches.append(proc)
-        elif exe and os.path.dirname(exe) == game_dir and not _IGNORED_SIBLINGS.search(name):
-            matches.append(proc)
-    return matches
-
-
-def is_running(game: Game) -> bool:
-    return bool(_game_processes(game))
+    for name, folder in snapshot if snapshot is not None else process_snapshot():
+        if name == target_name or (folder == game_dir and not _IGNORED_SIBLINGS.search(name)):
+            return True
+    return False
 
 
 def launch(game: Game) -> None:

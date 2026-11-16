@@ -6,6 +6,7 @@ import logging
 import re
 import threading
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from pathlib import Path
 
@@ -20,7 +21,6 @@ KINDS = {
     "cover": ("library_capsule_2x", "library_capsule"),
     "hero": ("library_hero", "library_hero_2x"),
     "logo": ("library_logo", "library_logo_2x"),
-    "header": ("header", "header_2x"),
 }
 _lock = threading.Lock()
 _server_port: int | None = None
@@ -112,15 +112,24 @@ def ensure_art(game_id: str, name: str, launch: str = "") -> dict[str, str]:
             log.info("Asset lookup failed for %s: %s", appid, exc)
             urls = {}
         ART_DIR.mkdir(parents=True, exist_ok=True)
-        for kind, url in urls.items():
+
+        def fetch(item):
+            kind, url = item
             ext = Path(urllib.parse.urlparse(url).path).suffix or ".jpg"
             filename = f"{appid}_{kind}{ext}"
-            if (ART_DIR / filename).exists() or _download(url, ART_DIR / filename):
-                files[kind] = filename
-    with _lock:
-        index = _load_index()
-        index[game_id] = {"appid": appid, "files": files}
-        _save_index(index)
+            ok = (ART_DIR / filename).exists() or _download(url, ART_DIR / filename)
+            return kind, filename if ok else None
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            for kind, filename in pool.map(fetch, urls.items()):
+                if filename:
+                    files[kind] = filename
+    if files:
+        # Empty results are not cached, so a network hiccup is retried on the next launch.
+        with _lock:
+            index = _load_index()
+            index[game_id] = {"appid": appid, "files": files}
+            _save_index(index)
     return files
 
 

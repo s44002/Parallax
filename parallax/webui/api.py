@@ -3,6 +3,7 @@ import logging
 import os
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import psutil
@@ -39,9 +40,10 @@ class Api:
             self._window.evaluate_js(f"window.dispatchEvent(new CustomEvent('parallax', {{detail: {detail}}}))")
 
     # ---------- serialization ----------
-    def _game_dict(self, g: Game) -> dict:
+    def _game_dict(self, g: Game, snapshot=None, art_index: dict | None = None) -> dict:
         depth, popout = read_depth_popout(g)
-        files = art.ensure_art(g.id, g.name, g.launch) if self._art_ready(g) else {}
+        index = art_index if art_index is not None else art._load_index()
+        files = index.get(g.id, {}).get("files", {})
         return {
             "id": g.id, "name": g.name, "gameExe": g.game_exe, "launch": g.launch, "launchArgs": g.launch_args,
             "source": g.source, "template": g.template, "templateLabel": lenovo.preset_label(g.template),
@@ -50,14 +52,11 @@ class Api:
             "startTimeout": g.start_timeout, "restartGrace": g.restart_grace,
             "depth": depth, "popout": popout, "exists": Path(g.game_exe).exists(),
             "art": {k: art.url_for(v) for k, v in files.items()},
-            **self._status(g),
+            **self._status(g, snapshot),
         }
 
-    def _art_ready(self, g: Game) -> bool:
-        return g.id in art._load_index()
-
-    def _status(self, g: Game) -> dict:
-        return {"mode": injector.installed_mode(g), "running": runner.is_running(g)}
+    def _status(self, g: Game, snapshot=None) -> dict:
+        return {"mode": injector.installed_mode(g), "running": runner.is_running(g, snapshot)}
 
     # ---------- app ----------
     def bootstrap(self) -> dict:
@@ -74,16 +73,19 @@ class Api:
         }
 
     def _fetch_all_art(self) -> None:
-        for g in list(self._library.games.values()):
-            if not self._art_ready(g):
-                art.ensure_art(g.id, g.name, g.launch)
-                self._emit("game-updated", self._game_dict(g))
+        index = art._load_index()
+        missing = [g for g in self._library.games.values() if g.id not in index]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            for game in pool.map(lambda g: (art.ensure_art(g.id, g.name, g.launch), g)[1], missing):
+                self._emit("game-updated", self._game_dict(game))
 
     def get_games(self) -> list[dict]:
-        return [self._game_dict(g) for g in sorted(self._library.games.values(), key=lambda g: g.name.lower())]
+        snapshot, index = runner.process_snapshot(), art._load_index()
+        return [self._game_dict(g, snapshot, index) for g in sorted(self._library.games.values(), key=lambda g: g.name.lower())]
 
     def get_status(self) -> dict:
-        return {g.id: self._status(g) for g in self._library.games.values()}
+        snapshot = runner.process_snapshot()
+        return {g.id: self._status(g, snapshot) for g in self._library.games.values()}
 
     # ---------- game actions ----------
     def _game(self, game_id: str) -> Game:
@@ -254,7 +256,7 @@ class Api:
                 restart_grace=45 if c.source == "Ubisoft" else 20,
             ))
             added.append(game)
-        threading.Thread(target=lambda: [self._art_then_emit(g) for g in added], daemon=True).start()
+        threading.Thread(target=self._fetch_all_art, daemon=True).start()
         return [self._game_dict(g) for g in added]
 
     def save_settings(self, settings: dict) -> None:
