@@ -150,6 +150,24 @@ def create_profile(game: Game, overwrite: bool = False) -> None:
         _patch_reshade_ini(ini)
 
 
+def write_depth_popout(game: Game, depth: float, popout: float) -> None:
+    """Inverse of read_depth_popout; keeps every other SuperDepth3D setting untouched."""
+    preset = game.profile_dir / "ReShadePreset.ini"
+    if not preset.exists():
+        create_profile(game)
+    values = {"Divergence": f"{max(0.0, min(100.0, depth)):.6f}",
+              "Zero_Parallax_Distance": f"{max(0.0, min(100.0, popout)) / 400.0:.6f}"}
+    lines = preset.read_text(encoding="utf-8", errors="ignore").splitlines()
+    seen = set()
+    for i, line in enumerate(lines):
+        key = line.split("=", 1)[0].strip()
+        if key in values:
+            lines[i] = f"{key}={values[key]}"
+            seen.add(key)
+    lines += [f"{k}={v}" for k, v in values.items() if k not in seen]
+    preset.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def read_depth_popout(game: Game) -> tuple[float | None, float | None]:
     """Depth = SuperDepth3D Divergence; pop-out uses Game Engine's scale (Zero_Parallax_Distance * 400)."""
     preset = game.profile_dir / "ReShadePreset.ini"

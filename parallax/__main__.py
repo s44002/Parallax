@@ -26,7 +26,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if args.command is None:
-        from .gui.app import run
+        from .webui.app import run
 
         sys.exit(run())
 
