@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "parallax"
+version = "0.1.0"
+description = "Glasses-free 3D launcher for any DirectX 11/12 game on the Lenovo Legion 9i (BOE lenticular panel)"
+requires-python = ">=3.11"
+dependencies = ["PySide6>=6.6", "psutil>=5.9"]
+
+[project.gui-scripts]
+parallax = "parallax.__main__:main"
+
+[project.scripts]
+parallax-cli = "parallax.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["parallax*"]

@@ -1,0 +1,149 @@
+import json
+import logging
+import os
+import shutil
+import time
+import uuid
+from pathlib import Path
+
+from . import lenovo, paths
+from .library import Game
+
+log = logging.getLogger(__name__)
+
+SYNC_BACK_FILES = ("ReShade.ini", "ReShadePreset.ini")
+
+
+class InjectError(RuntimeError):
+    pass
+
+
+def is_writable(directory: Path) -> bool:
+    probe = directory / f".parallax-write-test-{uuid.uuid4().hex}"
+    try:
+        probe.write_bytes(b"")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def manifest_path(game_dir: Path) -> Path:
+    return game_dir / paths.MANIFEST_NAME
+
+
+def read_manifest(game_dir: Path) -> dict | None:
+    path = manifest_path(game_dir)
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        log.warning("Unreadable manifest at %s", path)
+        return None
+
+
+def installed_mode(game: Game) -> str | None:
+    manifest = read_manifest(game.game_dir)
+    return manifest.get("mode") if manifest else None
+
+
+def _copy(src: Path, dest: Path) -> None:
+    if dest.exists():
+        os.chmod(dest, 0o666)
+    shutil.copyfile(src, dest)
+
+
+def install(game: Game, mode: str) -> None:
+    game_dir = game.game_dir
+    if not Path(game.game_exe).exists():
+        raise InjectError(f"Game executable not found:\n{game.game_exe}")
+    if not is_writable(game_dir):
+        raise PermissionError(f"No write access to {game_dir}")
+
+    existing = read_manifest(game_dir)
+    if existing:
+        if existing.get("game_id") == game.id:
+            log.info("Files already installed for %s (mode=%s); refreshing", game.id, existing.get("mode"))
+        else:
+            raise InjectError(f"Another Parallax profile ({existing.get('game_id')}) is installed in this folder.")
+
+    pl = lenovo.payload()
+    sources: dict[str, Path] = {p.name: p for p in pl.files}
+    for name in lenovo.PROFILE_FILES:
+        src = game.profile_dir / name
+        if not src.exists():
+            raise InjectError(f"Profile file missing: {src}")
+        sources[name] = src
+    sources[game.proxy_dll] = pl.reshade_dll
+
+    backup_dir = game_dir / paths.BACKUP_DIR_NAME
+    backups = dict(existing.get("backups", {})) if existing else {}
+    already_ours = set(existing.get("files", [])) if existing else set()
+
+    for name in sources:
+        dest = game_dir / name
+        if dest.exists() and name not in already_ours and name not in backups:
+            backup_dir.mkdir(exist_ok=True)
+            shutil.move(str(dest), str(backup_dir / name))
+            backups[name] = name
+            log.info("Backed up existing %s", dest)
+
+    manifest = {
+        "game_id": game.id,
+        "mode": mode,
+        "files": sorted(sources),
+        "backups": backups,
+        "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    manifest_path(game_dir).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+
+    for name, src in sources.items():
+        _copy(src, game_dir / name)
+        log.info("Copied %s -> %s", src, game_dir / name)
+
+
+def sync_back(game: Game) -> None:
+    """Persist in-game ReShade tweaks (depth, pop-out, depth buffer choice) into the profile."""
+    for name in SYNC_BACK_FILES:
+        src = game.game_dir / name
+        if src.exists():
+            try:
+                shutil.copyfile(src, game.profile_dir / name)
+                log.info("Synced %s back to profile", name)
+            except OSError as exc:
+                log.warning("Could not sync %s: %s", name, exc)
+
+
+def remove(game: Game, sync: bool = True) -> None:
+    game_dir = game.game_dir
+    manifest = read_manifest(game_dir)
+    if not manifest:
+        return
+    if manifest.get("game_id") != game.id:
+        raise InjectError(f"Files in this folder belong to profile {manifest.get('game_id')}.")
+    if not is_writable(game_dir):
+        raise PermissionError(f"No write access to {game_dir}")
+    if sync:
+        sync_back(game)
+
+    for name in manifest.get("files", []):
+        target = game_dir / name
+        if target.exists():
+            try:
+                os.chmod(target, 0o666)
+                target.unlink()
+            except OSError as exc:
+                log.error("Could not delete %s: %s", target, exc)
+
+    backup_dir = game_dir / paths.BACKUP_DIR_NAME
+    for name in manifest.get("backups", {}):
+        src = backup_dir / name
+        if src.exists():
+            shutil.move(str(src), str(game_dir / name))
+            log.info("Restored %s", name)
+    if backup_dir.exists() and not any(backup_dir.iterdir()):
+        backup_dir.rmdir()
+
+    manifest_path(game_dir).unlink(missing_ok=True)
+    log.info("Removed Parallax files from %s", game_dir)
