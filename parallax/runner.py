@@ -63,7 +63,7 @@ def launch(game: Game) -> None:
         # Games flagged "Run as administrator" (manifest or Compatibility tab) can only start through
         # ShellExecute, which shows the UAC prompt instead of failing.
         log.info("%s requires elevation; relaunching through the shell", exe.name)
-        os.startfile(str(exe), "open", subprocess.list2cmdline(args), str(exe.parent))
+        os.startfile(str(exe), "runas", subprocess.list2cmdline(args), str(exe.parent))
 
 
 def wait_for_session(game: Game, status: Callable[[str], None]) -> bool:
@@ -93,16 +93,27 @@ def wait_for_session(game: Game, status: Callable[[str], None]) -> bool:
         log.info("Game restarted (launcher relaunch); continuing session")
 
 
+def session_owner_alive(game: Game) -> bool:
+    manifest = injector.read_manifest(game.game_dir)
+    pid = manifest.get("owner_pid") if manifest else None
+    return bool(pid) and pid != os.getpid() and psutil.pid_exists(pid)
+
+
 def play(game: Game, status: Callable[[str], None] = lambda _m: None) -> None:
     """Full 3D session. Permanent installs are left in place; session installs are always removed."""
-    mode = injector.installed_mode(game)
-    temporary = mode != MODE_PERMANENT
+    if session_owner_alive(game):
+        raise RuntimeError(f"A 3D session for {game.name} is already starting. Approve the admin prompt if one is waiting.")
     if is_running(game):
         raise RuntimeError(f"{game.name} is already running. Close it first so the 3D files can load.")
+    mode = injector.installed_mode(game)
+    temporary = mode != MODE_PERMANENT
+    if mode == MODE_SESSION:
+        log.info("Cleaning up an interrupted session before starting")
+        injector.remove(game, sync=True)
 
     if temporary:
         status("Copying 3D files...")
-        injector.install(game, MODE_SESSION)
+        injector.install(game, MODE_SESSION, owner_pid=os.getpid())
     try:
         launch(game)
         started = wait_for_session(game, status)

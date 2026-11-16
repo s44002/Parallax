@@ -61,6 +61,7 @@ class Api:
     # ---------- app ----------
     def bootstrap(self) -> dict:
         threading.Thread(target=self._fetch_all_art, daemon=True).start()
+        threading.Thread(target=self._repair_sessions, daemon=True).start()
         return {
             "version": __version__,
             "lenovoInstalled": lenovo.is_installed(),
@@ -71,6 +72,10 @@ class Api:
             "settings": system.load_settings(),
             "games": self.get_games(),
         }
+
+    def _repair_sessions(self) -> None:
+        for game_id in actions.repair_stale_sessions(list(self._library.games.values())):
+            self._emit("game-updated", self._game_dict(self._library.games[game_id]))
 
     def _fetch_all_art(self) -> None:
         index = art._load_index()
@@ -96,6 +101,8 @@ class Api:
 
     def play(self, game_id: str) -> dict:
         game = self._game(game_id)
+        if runner.session_owner_alive(game):
+            return {"ok": False, "error": f"{game.name} is already starting. Approve the admin prompt if one is waiting."}
         if runner.is_running(game):
             return {"ok": False, "error": f"{game.name} is already running. Close it first so the 3D files can load."}
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

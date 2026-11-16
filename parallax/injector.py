@@ -54,7 +54,7 @@ def _copy(src: Path, dest: Path) -> None:
     shutil.copyfile(src, dest)
 
 
-def install(game: Game, mode: str) -> None:
+def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
     game_dir = game.game_dir
     if not Path(game.game_exe).exists():
         raise InjectError(f"Game executable not found:\n{game.game_exe}")
@@ -94,6 +94,7 @@ def install(game: Game, mode: str) -> None:
         "mode": mode,
         "files": sorted(sources),
         "backups": backups,
+        "owner_pid": owner_pid,
         "installed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     manifest_path(game_dir).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -117,9 +118,10 @@ def sync_back(game: Game) -> None:
 
 def _collect_reshade_log(game: Game) -> None:
     """ReShade writes ReShade.log beside the game; keep it with Parallax's logs instead of leaving it behind."""
-    for name in ("ReShade.log", "ReShade.log.bak"):
-        src = game.game_dir / name
-        if src.exists() and not (game.game_dir / paths.BACKUP_DIR_NAME / name).exists():
+    # Helpers like crash reporters also load ReShade and get ReShade.log1, ReShade.log2, ...
+    for src in game.game_dir.glob("ReShade.log*"):
+        name = src.name
+        if src.is_file():
             try:
                 paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(src), str(paths.LOG_DIR / f"{game.id}-{name}"))
@@ -140,6 +142,7 @@ def remove(game: Game, sync: bool = True) -> None:
         sync_back(game)
     _collect_reshade_log(game)
 
+    locked = []
     for name in manifest.get("files", []):
         target = game_dir / name
         if target.exists():
@@ -147,16 +150,25 @@ def remove(game: Game, sync: bool = True) -> None:
                 os.chmod(target, 0o666)
                 target.unlink()
             except OSError as exc:
+                locked.append(name)
                 log.error("Could not delete %s: %s", target, exc)
 
     backup_dir = game_dir / paths.BACKUP_DIR_NAME
     for name in manifest.get("backups", {}):
         src = backup_dir / name
-        if src.exists():
+        if src.exists() and name not in locked:
             shutil.move(str(src), str(game_dir / name))
             log.info("Restored %s", name)
     if backup_dir.exists() and not any(backup_dir.iterdir()):
         backup_dir.rmdir()
+
+    if locked:
+        # Keep the manifest pointing at what is still there so the next cleanup can finish the job.
+        manifest["files"] = locked
+        manifest["backups"] = {k: v for k, v in manifest.get("backups", {}).items() if k in locked}
+        manifest["owner_pid"] = None
+        manifest_path(game_dir).write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+        raise InjectError(f"Some 3D files are still in use and will be removed later: {', '.join(locked)}")
 
     manifest_path(game_dir).unlink(missing_ok=True)
     log.info("Removed Parallax files from %s", game_dir)

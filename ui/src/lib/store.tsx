@@ -48,6 +48,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   );
 
   // Live status: running / installed, without re-reading every profile.
+  const seenRunning = useRef(new Set<string>());
   useEffect(() => {
     if (!api) return;
     const tick = async () => {
@@ -56,9 +57,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         let changed = false;
         const next = gs.map((g) => {
           const s = status[g.id];
-          if (s && (s.running !== g.running || s.mode !== g.mode)) {
+          if (!s) return g;
+          if (s.running) seenRunning.current.add(g.id);
+          // A session is over only once its files are gone, and only worth announcing if the game actually ran.
+          if (g.mode === "session" && s.mode === null && seenRunning.current.delete(g.id)) {
+            toast(`${g.name} closed`, { description: "3D settings saved to its profile." });
+          }
+          if (s.running !== g.running || s.mode !== g.mode) {
             changed = true;
-            if (g.running && !s.running) toast(`${g.name} closed`, { description: "3D settings saved to its profile." });
             return { ...g, ...s };
           }
           return g;
@@ -66,7 +72,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return changed ? next : gs;
       });
     };
-    const id = setInterval(tick, 2500);
+    const id = setInterval(tick, 1500);
     return () => clearInterval(id);
   }, [api]);
 
@@ -89,7 +95,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const r = await apiRef.current.play(g.id);
     if (r.ok) {
       toast.success(`Launching ${g.name} in 3D`, { description: "3D files are copied in, then removed when you quit." });
-      setGames((gs) => gs.map((x) => (x.id === g.id ? { ...x, running: true } : x)));
+      setGames((gs) => gs.map((x) => (x.id === g.id && x.mode === null ? { ...x, mode: "session" } : x)));
     } else toast.error(r.error ?? "Could not start the game");
   }, []);
 

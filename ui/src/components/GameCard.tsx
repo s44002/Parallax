@@ -25,6 +25,7 @@ export function FallbackArt({ name, className = "" }: { name: string; className?
 
 export function statusBadge(g: Game) {
   if (g.running) return <Badge tone="live" pulse>In 3D now</Badge>;
+  if (g.mode === "session") return <Badge tone="neutral" pulse>Starting</Badge>;
   if (!g.supported) return <Badge tone="warn">{g.graphicsApi}</Badge>;
   if (g.mode === "permanent") return <Badge tone="installed">Always 3D</Badge>;
   return null;
@@ -106,7 +107,7 @@ export function GameCard({ game, onOpen, onPlay, index }: { game: Game; onOpen: 
           </div>
         </motion.div>
 
-        {game.supported && !game.running && (
+        {game.supported && !game.running && game.mode !== "session" && (
           <motion.button
             onClick={(e) => {
               e.stopPropagation();

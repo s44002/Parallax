@@ -72,6 +72,13 @@ function Hero({ game }: { game: Game }) {
 
 function PlayButton({ game }: { game: Game }) {
   const { play } = useStore();
+  if (game.mode === "session" && !game.running)
+    return (
+      <div className="flex h-14 items-center gap-3 rounded-2xl border border-white/15 bg-white/[0.05] px-6 text-[14px] font-medium text-white/85">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/25 border-t-white" />
+        Starting... approve the admin prompt if Windows shows one
+      </div>
+    );
   if (game.running)
     return (
       <div className="flex h-14 items-center gap-3 rounded-2xl border border-emerald-300/25 bg-emerald-400/10 px-6 text-[14px] font-medium text-emerald-100">
