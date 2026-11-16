@@ -106,26 +106,48 @@ class Library:
         self.save()
 
 
-def _patch_reshade_ini(path: Path) -> None:
+OVERLAY_KEY = "45,0,0,0"  # Insert; Lenovo ships Home, which needs Fn on the Legion keyboard
+_LENOVO_OVERLAY_KEY = "36,0,0,0"
+
+
+def patch_reshade_ini(path: Path) -> None:
+    """Point ReShade at the copied files and move the overlay off Home, keeping user-chosen keys."""
     lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
-    replacements = {
-        "IntermediateCachePath": str(paths.RESHADE_CACHE_DIR),
-        "EffectSearchPaths": ".\\",
-        "TextureSearchPaths": ".\\",
-        "PresetPath": ".\\ReShadePreset.ini",
+    forced = {
+        "GENERAL": {
+            "IntermediateCachePath": str(paths.RESHADE_CACHE_DIR),
+            "EffectSearchPaths": ".\\",
+            "TextureSearchPaths": ".\\",
+            "PresetPath": ".\\ReShadePreset.ini",
+        },
+        "INPUT": {"KeyOverlay": OVERLAY_KEY},
     }
+    keep_if_customised = {"KeyOverlay": _LENOVO_OVERLAY_KEY}
     seen = set()
+    section = ""
     for i, line in enumerate(lines):
-        key = line.split("=", 1)[0].strip()
-        if key in replacements and "=" in line:
-            lines[i] = f"{key}={replacements[key]}"
-            seen.add(key)
-    missing = [f"{k}={v}" for k, v in replacements.items() if k not in seen]
-    if missing:
+        stripped = line.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = stripped[1:-1].upper()
+            continue
+        if "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        wanted = forced.get(section, {})
+        if key not in wanted:
+            continue
+        seen.add(key)
+        if key in keep_if_customised and value not in ("", keep_if_customised[key]):
+            continue
+        lines[i] = f"{key}={wanted[key]}"
+    for section, values in forced.items():
+        missing = [f"{k}={v}" for k, v in values.items() if k not in seen]
+        if not missing:
+            continue
         try:
-            idx = lines.index("[GENERAL]") + 1
+            idx = lines.index(f"[{section}]") + 1
         except ValueError:
-            lines += ["", "[GENERAL]"]
+            lines += ["", f"[{section}]"]
             idx = len(lines)
         lines[idx:idx] = missing
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -147,7 +169,7 @@ def create_profile(game: Game, overwrite: bool = False) -> None:
         shutil.copyfile(src, dest)
     ini = game.profile_dir / "ReShade.ini"
     if ini.exists():
-        _patch_reshade_ini(ini)
+        patch_reshade_ini(ini)
 
 
 def write_depth_popout(game: Game, depth: float, popout: float) -> None:

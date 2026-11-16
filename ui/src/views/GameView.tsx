@@ -212,7 +212,7 @@ function Controls() {
       <div className="space-y-2.5">
         <div className="flex items-center justify-between text-[13px]">
           <span className="text-white/70">Every 3D parameter (ReShade)</span>
-          <Kbd>Home</Kbd>
+          <Kbd>Insert</Kbd>
         </div>
         {boot?.hotkeys.map((h) => (
           <div key={h.action} className="flex items-center justify-between text-[13px]">

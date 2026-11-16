@@ -3,6 +3,7 @@ import logging
 import os
 import subprocess
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -59,7 +60,11 @@ class Api:
         return {"mode": injector.installed_mode(g), "running": runner.is_running(g, snapshot)}
 
     # ---------- app ----------
+    def log_timing(self, stage: str) -> None:
+        log.info("startup: %s at %.2fs", stage, time.time() - psutil.Process().create_time())
+
     def bootstrap(self) -> dict:
+        self.log_timing("bootstrap requested")
         threading.Thread(target=self._fetch_all_art, daemon=True).start()
         threading.Thread(target=self._repair_sessions, daemon=True).start()
         return {

@@ -3,11 +3,16 @@ import { toast } from "sonner";
 import { getApi, onParallaxEvent, type ParallaxApi } from "./api";
 import type { Bootstrap, Game } from "./types";
 
+export type BootStage = "bridge" | "library" | "ready";
+
 export type View = { name: "library" } | { name: "game"; id: string } | { name: "discover" } | { name: "settings" };
 
 interface Store {
   api: ParallaxApi | null;
   boot: Bootstrap | null;
+  bootStage: BootStage;
+  bootError: string | null;
+  retryBoot: () => void;
   games: Game[];
   view: View;
   navigate: (v: View) => void;
@@ -29,15 +34,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [addOpen, setAddOpen] = useState(false);
   const apiRef = useRef<ParallaxApi | null>(null);
 
-  useEffect(() => {
-    getApi().then(async (a) => {
-      apiRef.current = a;
-      setApi(a);
-      const b = await a.bootstrap();
-      setBoot(b);
-      setGames(b.games);
-    });
+  const [bootStage, setBootStage] = useState<BootStage>("bridge");
+  const [bootError, setBootError] = useState<string | null>(null);
+  const [bootAttempt, setBootAttempt] = useState(0);
+  const retryBoot = useCallback(() => {
+    setBootError(null);
+    setBootAttempt((n) => n + 1);
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        setBootStage("bridge");
+        const a = await getApi();
+        if (cancelled) return;
+        window.pywebview?.api?.log_timing?.("bridge connected").catch(() => {});
+        apiRef.current = a;
+        setApi(a);
+        setBootStage("library");
+        const b = await a.bootstrap();
+        if (cancelled) return;
+        setBootStage("ready");
+        setGames(b.games);
+        setBoot(b);
+      } catch (e) {
+        if (!cancelled) setBootError(e instanceof Error ? e.message : String(e));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bootAttempt]);
 
   useEffect(
     () =>
@@ -100,8 +128,23 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<Store>(
-    () => ({ api, boot, games, view, navigate: setView, upsertGame, removeGameLocal, refreshGames, play, addOpen, setAddOpen }),
-    [api, boot, games, view, upsertGame, removeGameLocal, refreshGames, play, addOpen],
+    () => ({
+      api,
+      boot,
+      bootStage,
+      bootError,
+      retryBoot,
+      games,
+      view,
+      navigate: setView,
+      upsertGame,
+      removeGameLocal,
+      refreshGames,
+      play,
+      addOpen,
+      setAddOpen,
+    }),
+    [api, boot, bootStage, bootError, retryBoot, games, view, upsertGame, removeGameLocal, refreshGames, play, addOpen],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

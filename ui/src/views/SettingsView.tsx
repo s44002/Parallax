@@ -43,7 +43,7 @@ export function SettingsView() {
           <SectionLabel>In-game hotkeys</SectionLabel>
           <p className="mb-4 text-[12.5px] text-white/45">These come from Lenovo Game Engine's settings, so they stay the same across both apps. Change them there and Parallax picks them up.</p>
           <div className="grid grid-cols-2 gap-x-8 gap-y-2.5">
-            <div className="flex items-center justify-between text-[13px]"><span className="text-white/70">ReShade overlay</span><Kbd>Home</Kbd></div>
+            <div className="flex items-center justify-between text-[13px]"><span className="text-white/70">ReShade overlay</span><Kbd>Insert</Kbd></div>
             {boot?.hotkeys.map((h) => (
               <div key={h.action} className="flex items-center justify-between text-[13px]">
                 <span className="text-white/70">{h.action}</span>

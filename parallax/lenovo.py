@@ -137,7 +137,7 @@ def preset_for_exe(exe: str | Path) -> str | None:
     return None
 
 
-VK_NAMES = {36: "Home", 44: "PrintScreen"}
+VK_NAMES = {36: "Home", 44: "PrintScreen", 45: "Insert"}
 
 
 def _vk_label(vk: int) -> str:

@@ -28,25 +28,39 @@ export interface ParallaxApi {
 
 declare global {
   interface Window {
-    pywebview?: { api: ParallaxApi };
+    pywebview?: { api: Partial<ParallaxApi> & { log_timing?: (stage: string) => Promise<void> } };
+    chrome?: { webview?: unknown };
   }
 }
 
-export const isDesktop = () => typeof window !== "undefined" && !!window.pywebview;
+/** True inside the desktop app's WebView2, even before pywebview has injected its bridge. */
+export const isDesktop = () => typeof window !== "undefined" && (!!window.chrome?.webview || !!window.pywebview);
 
-/** Resolves once pywebview has injected its bridge; falls back to a mock in a plain browser. */
+const bridgeReady = () => typeof window.pywebview?.api?.bootstrap === "function";
+
+/**
+ * Resolves once pywebview's bridge is fully populated. pywebview creates `window.pywebview.api`
+ * before it attaches the methods, so the object alone is not enough. A plain browser gets the mock.
+ */
 export function getApi(): Promise<ParallaxApi> {
   return new Promise((resolve) => {
-    if (window.pywebview?.api) return resolve(window.pywebview.api);
-    const timer = setTimeout(() => resolve(mockApi), 1200);
-    window.addEventListener(
-      "pywebviewready",
-      () => {
-        clearTimeout(timer);
-        resolve(window.pywebview!.api);
-      },
-      { once: true },
-    );
+    const done = () => {
+      clearInterval(poll);
+      window.removeEventListener("pywebviewready", check);
+      resolve(window.pywebview!.api as ParallaxApi);
+    };
+    const check = () => bridgeReady() && done();
+    const poll = setInterval(check, 50);
+    window.addEventListener("pywebviewready", check);
+    if (!isDesktop()) {
+      setTimeout(() => {
+        if (bridgeReady()) return;
+        clearInterval(poll);
+        window.removeEventListener("pywebviewready", check);
+        resolve(mockApi);
+      }, 1200);
+    }
+    check();
   });
 }
 

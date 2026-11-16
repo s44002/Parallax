@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 
 from . import lenovo, paths
-from .library import Game
+from .library import Game, patch_reshade_ini
 
 log = logging.getLogger(__name__)
 
@@ -75,6 +75,7 @@ def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
         if not src.exists():
             raise InjectError(f"Profile file missing: {src}")
         sources[name] = src
+    patch_reshade_ini(sources["ReShade.ini"])
     sources[game.proxy_dll] = pl.reshade_dll
 
     backup_dir = game_dir / paths.BACKUP_DIR_NAME

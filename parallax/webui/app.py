@@ -35,6 +35,9 @@ def run() -> int:
         background_color="#07070b",
     )
     api._attach(window)
+    window.events.shown += lambda: api.log_timing("native window shown")
+    window.events.loaded += lambda: api.log_timing("page loaded")
+    api.log_timing("starting webview")
     beacon = EngineBeacon().start()
     webview.start(http_server=True, private_mode=False, storage_path=str(paths.DATA_DIR / "webview"), icon=str(ICON))
     beacon.stop()
