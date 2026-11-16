@@ -19,6 +19,7 @@ SETTINGS_FILE = DATA_DIR / "settings.json"
 PROFILES_DIR = DATA_DIR / "profiles"
 LOG_DIR = DATA_DIR / "logs"
 RESHADE_CACHE_DIR = DATA_DIR / "cache" / "reshade"
+OFFICIAL_RESHADE_DIR = DATA_DIR / "reshade"
 
 MANIFEST_NAME = ".parallax-manifest.json"
 BACKUP_DIR_NAME = ".parallax-backup"

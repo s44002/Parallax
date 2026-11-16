@@ -76,6 +76,7 @@ export const mockApi: ParallaxApi = {
       version: "0.1.0-preview",
       lenovoInstalled: true,
       boeService: true,
+      reshadeVersion: "6.8.0",
       hotkeys: [
         { action: "Toggle 3D", keys: ["Ctrl", "O"] },
         { action: "Toggle overlay", keys: ["Ctrl", "L"] },

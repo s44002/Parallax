@@ -37,6 +37,7 @@ export interface Bootstrap {
   version: string;
   lenovoInstalled: boolean;
   boeService: boolean;
+  reshadeVersion: string | null;
   hotkeys: Hotkey[];
   presets: Preset[];
   proxyChoices: string[];

@@ -34,7 +34,8 @@ export function SettingsView() {
         <Panel>
           <SectionLabel>3D system</SectionLabel>
           <div className="divide-y divide-white/[0.05]">
-            <StatusRow ok={!!boot?.lenovoInstalled} title="Lenovo 3D Studio" detail={boot?.lenovoInstalled ? "Found. Parallax reuses its ReShade build, depth shader and BOE weaver. Lenovo's files are never modified." : "Not found. Install Lenovo 3D Studio from Lenovo Vantage."} />
+            <StatusRow ok={!!boot?.lenovoInstalled} title="Lenovo 3D Studio" detail={boot?.lenovoInstalled ? "Found. Parallax reuses its GameBridge add-on, depth shader and BOE weaver. Lenovo's files are never modified." : "Not found. Install Lenovo 3D Studio from Lenovo Vantage."} />
+            <StatusRow ok={!!boot?.reshadeVersion} title="ReShade" detail={boot?.reshadeVersion ? `Official ${boot.reshadeVersion} with add-on support, from reshade.me. Press Insert in game for the full menu.` : "Downloading the official build from reshade.me. Until then, games use Lenovo's build, which has no in-game menu."} />
             <StatusRow ok={!!boot?.boeService} title="BOE 3D service" detail={boot?.boeService ? "Running. It handles eye tracking and switches the lenticular lens." : "Not running. Open Lenovo 3D Studio once to start it."} />
           </div>
         </Panel>

@@ -6,7 +6,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import lenovo, paths
+from . import lenovo, paths, reshade
 from .library import Game, patch_reshade_ini
 
 log = logging.getLogger(__name__)
@@ -54,6 +54,19 @@ def _copy(src: Path, dest: Path) -> None:
     shutil.copyfile(src, dest)
 
 
+def _reshade_dll(pl: lenovo.Payload) -> Path:
+    """Official ReShade has the in-game menu Lenovo stripped out; theirs is only a last resort."""
+    dll = reshade.cached_dll()
+    if dll is None:
+        try:
+            dll = reshade.ensure_latest()
+        except Exception as exc:
+            log.warning("Official ReShade unavailable (%s); using Lenovo's build without the in-game menu", exc)
+            return pl.reshade_dll
+    log.info("Using official ReShade %s", dll.parent.name)
+    return dll
+
+
 def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
     game_dir = game.game_dir
     if not Path(game.game_exe).exists():
@@ -76,7 +89,7 @@ def install(game: Game, mode: str, owner_pid: int | None = None) -> None:
             raise InjectError(f"Profile file missing: {src}")
         sources[name] = src
     patch_reshade_ini(sources["ReShade.ini"])
-    sources[game.proxy_dll] = pl.reshade_dll
+    sources[game.proxy_dll] = _reshade_dll(pl)
 
     backup_dir = game_dir / paths.BACKUP_DIR_NAME
     backups = dict(existing.get("backups", {})) if existing else {}

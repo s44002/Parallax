@@ -9,7 +9,7 @@ from pathlib import Path
 
 import psutil
 
-from .. import __version__, actions, art, injector, lenovo, pe, runner, system
+from .. import __version__, actions, art, injector, lenovo, pe, reshade, runner, system
 from ..library import MODE_PERMANENT, PROXY_CHOICES, Game, Library, create_profile, read_depth_popout, write_depth_popout
 from ..scanner import scan_all
 from ..scanner.heuristics import resolve_in_dir
@@ -67,10 +67,12 @@ class Api:
         self.log_timing("bootstrap requested")
         threading.Thread(target=self._fetch_all_art, daemon=True).start()
         threading.Thread(target=self._repair_sessions, daemon=True).start()
+        reshade.ensure_in_background()
         return {
             "version": __version__,
             "lenovoInstalled": lenovo.is_installed(),
             "boeService": _boe_service_running(),
+            "reshadeVersion": next(iter(reshade.installed_versions()), None),
             "hotkeys": [{"action": a, "keys": k.split("+")} for a, k in lenovo.read_hotkeys()],
             "presets": [{"id": p, "label": lenovo.preset_label(p)} for p in lenovo.list_presets()],
             "proxyChoices": list(PROXY_CHOICES),
