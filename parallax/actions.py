@@ -1,8 +1,10 @@
 import logging
+import os
+import subprocess
 from pathlib import Path
 from typing import Callable
 
-from . import injector, runner, system
+from . import beacon, injector, runner, system
 from .library import MODE_PERMANENT, MODE_SESSION, Game
 
 log = logging.getLogger(__name__)
@@ -30,16 +32,44 @@ def install_permanent(game: Game) -> None:
     if _needs_elevation(game):
         if system.run_elevated(["install", game.id]) != 0:
             raise RuntimeError("Elevated install failed or was cancelled. See the log for details.")
-        return
-    injector.install(game, MODE_PERMANENT)
+    else:
+        injector.install(game, MODE_PERMANENT)
+    update_beacon_helper()
 
 
 def remove_files(game: Game) -> None:
     if _needs_elevation(game):
         if system.run_elevated(["remove", game.id]) != 0:
             raise RuntimeError("Elevated removal failed or was cancelled. See the log for details.")
-        return
-    injector.remove(game, sync=True)
+    else:
+        injector.remove(game, sync=True)
+    update_beacon_helper()
+
+
+HELPER_LNK_NAME = "Parallax 3D Helper.lnk"
+
+
+def _startup_dir() -> Path:
+    return Path(os.environ["APPDATA"]) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+
+
+def update_beacon_helper() -> None:
+    """Always-3D games launch outside Parallax, so a tiny login helper keeps the Game Engine beacon up for them."""
+    from .library import Library
+
+    needed = any(injector.installed_mode(g) == MODE_PERMANENT for g in Library().games.values())
+    lnk = _startup_dir() / HELPER_LNK_NAME
+    if needed:
+        if not lnk.exists():
+            system.create_shortcut(lnk, system.python_gui_exe(), "-m parallax beacon", str(LAUNCHER_EXE.parent),
+                                   f"{LAUNCHER_EXE},0", "Keeps glasses-free 3D available for Always-3D games")
+            log.info("Registered login helper %s", lnk)
+        if not beacon.user32.FindWindowW(beacon.HELPER_CLASS_NAME, None):
+            subprocess.Popen([system.python_gui_exe(), "-m", "parallax", "beacon"],
+                             creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP, close_fds=True)
+    else:
+        lnk.unlink(missing_ok=True)
+        beacon.close_helper_windows()
 
 
 def repair_stale_sessions(games: list[Game]) -> list[str]:

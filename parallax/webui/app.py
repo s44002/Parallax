@@ -5,6 +5,7 @@ from pathlib import Path
 import webview
 
 from .. import APP_NAME, art, paths, system
+from ..beacon import EngineBeacon
 from .api import Api
 
 DIST = Path(__file__).parent / "dist" / "index.html"
@@ -34,5 +35,7 @@ def run() -> int:
         background_color="#07070b",
     )
     api._attach(window)
+    beacon = EngineBeacon().start()
     webview.start(http_server=True, private_mode=False, storage_path=str(paths.DATA_DIR / "webview"), icon=str(ICON))
+    beacon.stop()
     return 0

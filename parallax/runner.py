@@ -10,6 +10,7 @@ from typing import Callable
 import psutil
 
 from . import injector
+from .beacon import EngineBeacon
 from .library import MODE_PERMANENT, MODE_SESSION, Game
 from .scanner.heuristics import EXCLUDED_EXE
 
@@ -115,8 +116,10 @@ def play(game: Game, status: Callable[[str], None] = lambda _m: None) -> None:
         status("Copying 3D files...")
         injector.install(game, MODE_SESSION, owner_pid=os.getpid())
     try:
-        launch(game)
-        started = wait_for_session(game, status)
+        # Lenovo's GameBridge only keeps the panel in 3D while a "Game Engine" window exists.
+        with EngineBeacon():
+            launch(game)
+            started = wait_for_session(game, status)
         if not started:
             raise RuntimeError(f"{game.name} did not start within {game.start_timeout} seconds.")
     finally:

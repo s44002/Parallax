@@ -23,7 +23,18 @@ def main() -> None:
     for name in ("play", "install", "remove"):
         sub.add_parser(name).add_argument("game_id")
     sub.add_parser("list")
+    sub.add_parser("beacon", help="keep the Game Engine beacon window alive (for Always-3D games)")
     args = parser.parse_args()
+
+    if args.command == "beacon":
+        from .beacon import HELPER_CLASS_NAME, EngineBeacon, user32
+
+        if user32.FindWindowW(HELPER_CLASS_NAME, None):
+            log.info("Beacon helper already running")
+            return
+        beacon = EngineBeacon(HELPER_CLASS_NAME).start()
+        beacon._thread.join()
+        return
 
     if args.command is None:
         from .webui.app import run
