@@ -1,3 +1,4 @@
+import ctypes
 import os
 from pathlib import Path
 
@@ -7,10 +8,14 @@ from .. import APP_NAME, art, paths, system
 from .api import Api
 
 DIST = Path(__file__).parent / "dist" / "index.html"
+ICON = Path(__file__).parent / "assets" / "parallax.ico"
+APP_USER_MODEL_ID = "Parallax.GlassesFree3D"
 
 
 def run() -> int:
     paths.ensure_data_dirs()
+    # Without its own AppUserModelID, Windows groups the window under pythonw.exe and shows the Python icon.
+    ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
     art.start_server()
     api = Api()
     url = os.environ.get("PARALLAX_DEV_URL") or str(DIST)
@@ -29,5 +34,5 @@ def run() -> int:
         background_color="#07070b",
     )
     api._attach(window)
-    webview.start(http_server=True, private_mode=False, storage_path=str(paths.DATA_DIR / "webview"))
+    webview.start(http_server=True, private_mode=False, storage_path=str(paths.DATA_DIR / "webview"), icon=str(ICON))
     return 0

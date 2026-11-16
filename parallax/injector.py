@@ -115,6 +115,18 @@ def sync_back(game: Game) -> None:
                 log.warning("Could not sync %s: %s", name, exc)
 
 
+def _collect_reshade_log(game: Game) -> None:
+    """ReShade writes ReShade.log beside the game; keep it with Parallax's logs instead of leaving it behind."""
+    for name in ("ReShade.log", "ReShade.log.bak"):
+        src = game.game_dir / name
+        if src.exists() and not (game.game_dir / paths.BACKUP_DIR_NAME / name).exists():
+            try:
+                paths.LOG_DIR.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src), str(paths.LOG_DIR / f"{game.id}-{name}"))
+            except OSError as exc:
+                log.warning("Could not collect %s: %s", src, exc)
+
+
 def remove(game: Game, sync: bool = True) -> None:
     game_dir = game.game_dir
     manifest = read_manifest(game_dir)
@@ -126,6 +138,7 @@ def remove(game: Game, sync: bool = True) -> None:
         raise PermissionError(f"No write access to {game_dir}")
     if sync:
         sync_back(game)
+    _collect_reshade_log(game)
 
     for name in manifest.get("files", []):
         target = game_dir / name
