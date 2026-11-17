@@ -6,14 +6,16 @@
 #
 # Close your right eye: you should see ONLY the cyan circle (left). Close your left eye: ONLY the magenta
 # circle (right). Click or press Esc to end early.
+#   .\addon\test\weave_test.ps1 -Predictor studio  # 3D Studio's newer boe_ET_Predict (1.0.0.0, Aug 2025)
 param(
     [ValidateSet('official', 'lenovo')] [string] $ReShade = 'official',
+    [ValidateSet('game', 'studio')] [string] $Predictor = 'game',
     [int] $Seconds = 90
 )
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $root = Split-Path -Parent (Split-Path -Parent $here)
-$work = Join-Path $env:TEMP "parallax-weave-test-$ReShade"
+$work = Join-Path $env:TEMP "parallax-weave-test-$ReShade-$Predictor"
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
 New-Item -ItemType Directory -Force $work | Out-Null
 
@@ -31,7 +33,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not build the test host' }
 
 # Same payload Parallax installs into a game
 $lenovo = 'C:\Program Files\Lenovo\Lenovo 3D Studio\Game Engine'
-Copy-Item "$lenovo\GameDll\GameBridge.addon", "$lenovo\GameDll\weave\boe_ET_Predict.dll", "$lenovo\GameDll\weave\Runtime_BOE_18NBSDK_ETDX.dll" $work
+Copy-Item "$lenovo\GameDll\GameBridge.addon", "$lenovo\GameDll\weave\Runtime_BOE_18NBSDK_ETDX.dll" $work
+$predictorDll = if ($Predictor -eq 'studio') { 'C:\Program Files\Lenovo\Lenovo 3D Studio\3D Studio\3DStudio_Data\Plugins\x86_64\boe_ET_Predict.dll' } else { "$lenovo\GameDll\weave\boe_ET_Predict.dll" }
+Copy-Item $predictorDll "$work\boe_ET_Predict.dll"
 $userHotkey = Join-Path $env:ProgramData "Lenovo_3DDir\GameEngine\$env:USERNAME\Hotkey\Hotkey.ini"
 Copy-Item $(if (Test-Path $userHotkey) { $userHotkey } else { "$lenovo\Hotkey\Hotkey.ini" }) "$work\Hotkey.ini"
 $delay = "$lenovo\Config\Default\EyePreDelay.ini"
