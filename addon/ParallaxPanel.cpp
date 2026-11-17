@@ -48,6 +48,7 @@ namespace
 	{
 		bool open = false;
 		bool advanced = false;
+		bool depth_preview = false;
 		bool reshade_menu_open = false;
 		bool hint_shown = false;
 		ULONGLONG hint_until = 0;
@@ -309,6 +310,50 @@ namespace
 		ImGui::PopStyleVar(9);
 	}
 
+	// Depth map shown inside the panel. The overlay is drawn after GameBridge weaves the frame, so both eyes
+	// see this flat image identically (SuperDepth3D's full-screen depth view gets split per eye instead).
+	void draw_depth_preview(effect_runtime *rt, float width)
+	{
+		const float em = ImGui::GetFontSize();
+		const float rounding = em * 0.45f;
+		const ImVec2 display = ImGui::GetIO().DisplaySize;
+		const float height = width * (display.x > 0 ? display.y / display.x : 0.625f);
+		ImDrawList *dl = ImGui::GetWindowDrawList();
+		const ImVec2 p = ImGui::GetCursorScreenPos();
+
+		resource_view srv = { 0 }, srv_srgb = { 0 };
+		if (const auto tex = rt->find_texture_variable(FX, "texDM"); tex != 0)
+			rt->get_texture_binding(tex, &srv, &srv_srgb);
+
+		dl->AddRectFilled(p, p + ImVec2(width, height), ImGui::GetColorU32(V_INK_700), rounding);
+		if (srv.handle != 0 && three_d_on(rt))
+		{
+			// texDM holds depth in red and green, so it reads as amber: dark = near, bright = far.
+			dl->AddImageRounded(ImTextureRef(static_cast<ImTextureID>(srv.handle)), p, p + ImVec2(width, height), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, rounding);
+		}
+		else
+		{
+			const char *msg = "Turn 3D on to see the depth map";
+			const ImVec2 ts = ImGui::CalcTextSize(msg);
+			dl->AddText(p + ImVec2((width - ts.x) * 0.5f, (height - ts.y) * 0.5f), ImGui::GetColorU32(V_MUTED), msg);
+		}
+		dl->AddRect(p, p + ImVec2(width, height), IM_COL32(255, 255, 255, 24), rounding);
+		ImGui::Dummy(ImVec2(width, height));
+
+		// Legend: near -> far
+		const float bar_w = width * 0.36f, bar_h = em * 0.32f;
+		ImGui::TextDisabled("Near");
+		ImGui::SameLine();
+		const ImVec2 b = ImGui::GetCursorScreenPos() + ImVec2(0, (ImGui::GetTextLineHeight() - bar_h) * 0.5f);
+		dl->AddRectFilledMultiColor(b, b + ImVec2(bar_w, bar_h), IM_COL32(0, 0, 0, 255), IM_COL32(255, 255, 0, 255), IM_COL32(255, 255, 0, 255), IM_COL32(0, 0, 0, 255));
+		ImGui::Dummy(ImVec2(bar_w, bar_h));
+		ImGui::SameLine();
+		ImGui::TextDisabled("Far");
+		ImGui::PushTextWrapPos(0.0f);
+		ImGui::TextDisabled("Good depth shows clear shapes, with nearer things darker. A blank, flat or noisy map means the depth buffer needs changing in Advanced.");
+		ImGui::PopTextWrapPos();
+	}
+
 	struct Preset { const char *name; const char *hint; float divergence; float zpd; };
 	constexpr Preset PRESETS[] = {
 		{ "Gentle", "Low strain, little pop-out. Good for long sessions.", 30.0f, 0.050f },
@@ -412,10 +457,14 @@ namespace
 
 				// Quick switches
 				ImGui::Dummy(ImVec2(0, em * 0.2f));
-				bool depth_view = get_b(rt, "Depth_Map_View");
-				if (toggle("##depthview", &depth_view, C_LEFT)) set_b(rt, "Depth_Map_View", depth_view);
-				ImGui::SameLine(); ImGui::TextUnformatted("Depth check");
-				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows the depth map in grey. Near things should be dark,\nfar things lighter, with clear shapes. Never saved.");
+				toggle("##depthpreview", &g.depth_preview, C_LEFT);
+				ImGui::SameLine(); ImGui::TextUnformatted("Depth preview");
+				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Shows the game's depth map inside this panel while the screen stays in 3D.");
+				if (g.depth_preview)
+				{
+					ImGui::Dummy(ImVec2(0, em * 0.1f));
+					draw_depth_preview(rt, width);
+				}
 
 				// Advanced
 				ImGui::Dummy(ImVec2(0, em * 0.2f));
@@ -625,6 +674,7 @@ namespace
 		{
 			g.open = true;
 			g.advanced = true;
+			g.depth_preview = true;
 			g.snapshot = take_snapshot(rt);
 		}
 		if (++g_test_frames != 90)
