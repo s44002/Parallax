@@ -412,11 +412,6 @@ namespace
 
 				// Quick switches
 				ImGui::Dummy(ImVec2(0, em * 0.2f));
-				// Eye order is fixed: the BOE weaver assigns the left/right views to your tracked eyes,
-				// so swapping them only inverts depth. Parallax keeps Eye_Swap off.
-				if (get_b(rt, "Eye_Swap"))
-					set_b(rt, "Eye_Swap", false);
-
 				bool depth_view = get_b(rt, "Depth_Map_View");
 				if (toggle("##depthview", &depth_view, C_LEFT)) set_b(rt, "Depth_Map_View", depth_view);
 				ImGui::SameLine(); ImGui::TextUnformatted("Depth check");
@@ -554,6 +549,15 @@ namespace
 		// Values changed while the panel is closed (Lenovo's Ctrl+I/K/U/J): show a short readout.
 		if (loaded)
 		{
+			// Eye order is fixed: the BOE weaver assigns the left/right views to your tracked eyes,
+			// so swapping them only inverts depth. Every Lenovo preset keeps Eye_Swap off.
+			if (get_b(rt, "Eye_Swap"))
+			{
+				set_b(rt, "Eye_Swap", false);
+				rt->save_current_preset();
+				log_info("Swap eyes was on; turned it off (inverts depth on this display)");
+			}
+
 			const float div = get_f(rt, "Divergence"), zpd = get_f(rt, "Zero_Parallax_Distance");
 			if (!std::isnan(g.last_div) && (std::fabs(div - g.last_div) > 1e-4f || std::fabs(zpd - g.last_zpd) > 1e-6f) && !g.open)
 				g.toast_until = now + 1800;
