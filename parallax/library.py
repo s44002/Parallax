@@ -156,8 +156,9 @@ def patch_reshade_ini(path: Path) -> None:
 
 
 # GameBridge only switches the panel to 3D (lens + eye-tracking camera) when SuperDepth3D is enabled and
-# hands it a side-by-side pair; these values are pipeline plumbing, not taste, so they are never kept.
-PIPELINE_PRESET_VALUES = {"Stereoscopic_Mode": "0", "Depth_Map_View": "0"}
+# hands it a side-by-side pair in left/right order (the BOE weaver assigns views to the tracked eyes, so
+# every Lenovo preset keeps Eye_Swap off). These values are pipeline plumbing, not taste: never kept.
+PIPELINE_PRESET_VALUES = {"Stereoscopic_Mode": "0", "Depth_Map_View": "0", "Eye_Swap": "0"}
 DEFAULT_3D_TECHNIQUE = "SuperDepth3D@SuperDepth3D.fx"
 
 

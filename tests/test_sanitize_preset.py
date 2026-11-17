@@ -13,11 +13,11 @@ def test_broken_autosave_is_repaired(tmp_path):
     fixed, text = _preset(tmp_path, (
         "Techniques=\n"
         "TechniqueSorting=SuperDepth3D@SuperDepth3D.fx,Cross_Cursor@SuperDepth3D.fx\n\n"
-        "[SuperDepth3D.fx]\nDivergence=35.000000\nDepth_Map_View=1\nStereoscopic_Mode=3\n"
+        "[SuperDepth3D.fx]\nDivergence=35.000000\nDepth_Map_View=1\nEye_Swap=1\nStereoscopic_Mode=3\n"
     ))
-    assert set(fixed) == {"Techniques", "Stereoscopic_Mode", "Depth_Map_View"}
+    assert set(fixed) == {"Techniques", "Stereoscopic_Mode", "Depth_Map_View", "Eye_Swap"}
     assert "Techniques=SuperDepth3D@SuperDepth3D.fx\n" in text
-    assert "Stereoscopic_Mode=0" in text and "Depth_Map_View=0" in text
+    assert "Stereoscopic_Mode=0" in text and "Depth_Map_View=0" in text and "Eye_Swap=0" in text
     assert "Divergence=35.000000" in text  # taste settings untouched
 
 

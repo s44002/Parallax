@@ -311,10 +311,10 @@ namespace
 
 	struct Preset { const char *name; const char *hint; float divergence; float zpd; };
 	constexpr Preset PRESETS[] = {
-		{ "Gentle", "Low strain, little pop-out. Good for long sessions.", 20.0f, 0.050f },
-		{ "Balanced", "Solid depth with things coming forward.", 30.0f, 0.100f },
-		{ "Deep", "Deep scene and strong pop-out.", 40.0f, 0.150f },
-		{ "Pop!", "Maximum pop-out. Expect some ghosting.", 45.0f, 0.200f },
+		{ "Gentle", "Low strain, little pop-out. Good for long sessions.", 30.0f, 0.050f },
+		{ "Lenovo", "Lenovo's typical tuning (Death Stranding: 58.5 / 32).", 58.5f, 0.080f },
+		{ "Deep", "Deep scene and strong pop-out.", 75.0f, 0.120f },
+		{ "Pop!", "Maximum pop-out. Expect some ghosting.", 100.0f, 0.200f },
 	};
 
 	// ---- Panel ----
@@ -381,7 +381,7 @@ namespace
 				bool save = false;
 
 				float divergence = get_f(rt, "Divergence");
-				if (labeled_slider("##depth", "Depth", "How far the world extends into the screen.\nHigher = deeper, but more doubling if it is too high.\nHotkeys: Ctrl+I / Ctrl+K", &divergence, 0.0f, 60.0f, "%.0f", 1.0f))
+				if (labeled_slider("##depth", "Depth", "How far the world extends into the screen.\nHigher = deeper, but more doubling if it is too high.\nHotkeys: Ctrl+I / Ctrl+K", &divergence, 0.0f, 100.0f, "%.0f", 1.0f))
 					set_f(rt, "Divergence", divergence);
 				save |= ImGui::IsItemDeactivatedAfterEdit();
 
@@ -412,12 +412,11 @@ namespace
 
 				// Quick switches
 				ImGui::Dummy(ImVec2(0, em * 0.2f));
-				bool swap = get_b(rt, "Eye_Swap");
-				if (toggle("##swap", &swap, C_RIGHT)) { set_b(rt, "Eye_Swap", swap); save = true; }
-				ImGui::SameLine(); ImGui::TextUnformatted("Swap eyes");
-				if (ImGui::IsItemHovered()) ImGui::SetTooltip("Try this if near things look far away and it strains your eyes.");
+				// Eye order is fixed: the BOE weaver assigns the left/right views to your tracked eyes,
+				// so swapping them only inverts depth. Parallax keeps Eye_Swap off.
+				if (get_b(rt, "Eye_Swap"))
+					set_b(rt, "Eye_Swap", false);
 
-				ImGui::SameLine(width * 0.52f);
 				bool depth_view = get_b(rt, "Depth_Map_View");
 				if (toggle("##depthview", &depth_view, C_LEFT)) set_b(rt, "Depth_Map_View", depth_view);
 				ImGui::SameLine(); ImGui::TextUnformatted("Depth check");
