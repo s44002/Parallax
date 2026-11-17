@@ -11,9 +11,14 @@
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
 
+// "--fullscreen [seconds]": borderless window covering the primary display at native resolution (like a
+// game), closed by a click, Esc or the timeout. Used by weave_test.ps1 with Lenovo's GameBridge.
+static bool g_fullscreen = false;
+
 static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
 {
 	if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
+	if (g_fullscreen && (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN || (m == WM_KEYDOWN && w == VK_ESCAPE))) { DestroyWindow(h); return 0; }
 	return DefWindowProcW(h, m, w, l);
 }
 
@@ -29,16 +34,38 @@ float4 ps(float4 pos : SV_Position) : SV_Target { return color; }
 
 struct Consts { float rect[4]; float color[4]; float depth; float pad[3]; };
 
-int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
+int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 {
+	ULONGLONG run_ms = 7000;
+	if (cmd && wcsstr(cmd, L"--fullscreen"))
+	{
+		g_fullscreen = true;
+		const wchar_t *num = wcsstr(cmd, L"--fullscreen") + 12;
+		const long secs = wcstol(num, nullptr, 10);
+		run_ms = (secs > 0 ? secs : 90) * 1000ull;
+		SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+	}
+
 	WNDCLASSW wc = {};
 	wc.lpfnWndProc = WndProc;
 	wc.hInstance = inst;
+	wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
 	wc.lpszClassName = L"ParallaxAddonTest";
 	RegisterClassW(&wc);
-	HWND hwnd = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"Parallax add-on test", WS_OVERLAPPEDWINDOW,
-		40, 40, 1500, 1350, nullptr, nullptr, inst, nullptr);
-	ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+	HWND hwnd;
+	if (g_fullscreen)
+	{
+		hwnd = CreateWindowExW(0, wc.lpszClassName, L"Parallax weave test", WS_POPUP,
+			0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), nullptr, nullptr, inst, nullptr);
+		ShowWindow(hwnd, SW_SHOW);
+		SetForegroundWindow(hwnd);
+	}
+	else
+	{
+		hwnd = CreateWindowExW(WS_EX_NOACTIVATE, wc.lpszClassName, L"Parallax add-on test", WS_OVERLAPPEDWINDOW,
+			40, 40, 1500, 1350, nullptr, nullptr, inst, nullptr);
+		ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+	}
 
 	DXGI_SWAP_CHAIN_DESC sd = {};
 	sd.BufferCount = 2;
@@ -95,7 +122,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int)
 			TranslateMessage(&msg);
 			DispatchMessageW(&msg);
 		}
-		if (!done && GetTickCount64() - start > 7000) { done = true; DestroyWindow(hwnd); }
+		if (!done && GetTickCount64() - start > run_ms) { done = true; DestroyWindow(hwnd); }
 
 		const float clear[4] = { 0.08f, 0.08f, 0.12f, 1.0f };
 		ctx->ClearRenderTargetView(rtv, clear);
