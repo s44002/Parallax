@@ -102,17 +102,21 @@ namespace
 		}
 	};
 
-	struct Settings { int combo = 2; int pattern = 0; int smoothing = 1; bool boe_exact = false; float phase = 0; float band = 0.05f; bool guard = false; };
+	// phase -0.02 and guard 0.25 were the user's best values on 2026-11-18
+	struct Settings { int combo = 2; int pattern = 0; int smoothing = 1; bool boe_exact = false; float phase = -0.02f; float band = 0.05f; bool guard = false;
+		float dist = 1.0f;   // scales the eye position along the line to the camera (distance estimate correction)
+		float yoff = 0.0f;   // eye height correction, mm
+	};
 
 	bool g_quit = false;
 	Settings g_set;
-	int g_step = 0;            // guided walkthrough: 0 intro, 1 align, 2 darken edges, 3 compare
+	int g_step = 0;            // guided walkthrough: 0 intro, 1 align, 2 distance, 3 height, 4 darken edges, 5 compare
 	bool g_text_dirty = true;
 
 	void log_settings(const char *why)
 	{
-		wlog("[%s] pattern=%d combo=%d (xs=%d ys=%d reverse=%d) smoothing=%d boe_exact=%d phase=%.3f band=%.3f guard=%d", why,
-			g_set.pattern, g_set.combo + 1, (g_set.combo & 1) ? -1 : 1, (g_set.combo & 2) ? -1 : 1, (g_set.combo & 4) ? 0 : 1,
+		wlog("[%s] dist=%.2f yoff=%.0f pattern=%d combo=%d (xs=%d ys=%d reverse=%d) smoothing=%d boe_exact=%d phase=%.3f band=%.3f guard=%d", why,
+			g_set.dist, g_set.yoff, g_set.pattern, g_set.combo + 1, (g_set.combo & 1) ? -1 : 1, (g_set.combo & 2) ? -1 : 1, (g_set.combo & 4) ? 0 : 1,
 			g_set.smoothing, g_set.boe_exact, g_set.phase, g_set.band, g_set.guard);
 	}
 
@@ -127,10 +131,10 @@ namespace
 			{
 			case VK_ESCAPE: g_quit = true; break;
 			case VK_RETURN:
-				if (g_step < 3) ++g_step;
-				if (g_step == 1) { g_set.pattern = 1; g_set.boe_exact = false; }
-				if (g_step == 2) { g_set.pattern = 0; g_set.guard = true; }
-				if (g_step == 3) { g_set.pattern = 0; }
+				if (g_step < 5) ++g_step;
+				if (g_step >= 1 && g_step <= 3) { g_set.pattern = 1; g_set.boe_exact = false; }
+				if (g_step == 4) { g_set.pattern = 0; g_set.guard = true; }
+				if (g_step == 5) { g_set.pattern = 0; }
 				wlog("step %d", g_step); log_settings("step"); break;
 			case 'C': g_set.combo = (g_set.combo + 1) % 8; log_settings("combo"); break;
 			case 'E': g_set.combo ^= 4; log_settings("eye_order"); break;
@@ -140,8 +144,16 @@ namespace
 			case 'G': g_set.guard = !g_set.guard; log_settings("guard"); break;
 			case VK_LEFT: g_set.phase -= 0.02f; log_settings("phase"); break;
 			case VK_RIGHT: g_set.phase += 0.02f; log_settings("phase"); break;
-			case VK_UP: g_set.guard = true; g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); break;
-			case VK_DOWN: g_set.band = fmaxf(0.01f, g_set.band - 0.01f); log_settings("band"); break;
+			case VK_UP:
+				if (g_step == 2) { g_set.dist += 0.02f; log_settings("dist"); }
+				else if (g_step == 3) { g_set.yoff += 5.0f; log_settings("yoff"); }
+				else { g_set.guard = true; g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); }
+				break;
+			case VK_DOWN:
+				if (g_step == 2) { g_set.dist -= 0.02f; log_settings("dist"); }
+				else if (g_step == 3) { g_set.yoff -= 5.0f; log_settings("yoff"); }
+				else { g_set.band = fmaxf(0.01f, g_set.band - 0.01f); log_settings("band"); }
+				break;
 			}
 			g_text_dirty = true;
 			return 0;
@@ -213,9 +225,11 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 		switch (g_step)
 		{
 		case 0: swprintf_s(b, L"PARALLAX 3D WEAVING TEST\nSit the way you normally play.\nPress ENTER to start.     (ESC quits at any time)"); break;
-		case 1: swprintf_s(b, L"STEP 1 of 3  —  ALIGN THE LENS\nClose your RIGHT eye and keep it closed. The screen should look black.\nAny grey haze is light leaking in from the other eye.\nTap ← or → slowly and stop where the haze is DARKEST.\nAlignment: %+.2f          Press ENTER when done.", g_set.phase); break;
-		case 2: swprintf_s(b, L"STEP 2 of 3  —  DARKEN THE LEAKING EDGES\nKeep your RIGHT eye closed: you should see the CYAN circle. A faint MAGENTA circle is the leak.\nTap ↑ to darken the leaking pixels, ↓ to back off.\nMake magenta as faint as you can while cyan stays bright.\nStrength: %.2f          Press ENTER when done.", g_set.band); break;
-		default: swprintf_s(b, L"STEP 3 of 3  —  COMPARE WITH LENOVO\nTap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, tuned"); break;
+		case 1: swprintf_s(b, L"STEP 1 of 5  —  ALIGN THE LENS\nClose your RIGHT eye and keep it closed. The screen should look black; grey haze is the leak.\nTap ← or → slowly and stop where the haze is DARKEST overall.\nAlignment: %+.2f          Press ENTER when done.", g_set.phase); break;
+		case 2: swprintf_s(b, L"STEP 2 of 5  —  BALANCE LEFT AND RIGHT (distance)\nRight eye still closed. If one half of the screen is brighter than the other,\ntap ↑ or ↓ until both halves look equally dark. ← → still re-align if needed.\nDistance: %.2f   Alignment: %+.2f          Press ENTER when done.", g_set.dist, g_set.phase); break;
+		case 3: swprintf_s(b, L"STEP 3 of 5  —  BALANCE TOP AND BOTTOM (eye height)\nRight eye still closed. If the top is hazier than the bottom (or the other way),\ntap ↑ or ↓ until top and bottom look equally dark. ← → still re-align if needed.\nEye height: %+.0f mm   Alignment: %+.2f          Press ENTER when done.", g_set.yoff, g_set.phase); break;
+		case 4: swprintf_s(b, L"STEP 4 of 5  —  DARKEN THE LEAKING EDGES\nKeep your RIGHT eye closed: you should see the CYAN circle. A faint MAGENTA circle is the leak.\nTap ↑ to darken the leaking pixels, ↓ to back off.\nMake magenta as faint as you can while cyan stays bright.\nStrength: %.2f          Press ENTER when done.", g_set.band); break;
+		default: swprintf_s(b, L"STEP 5 of 5  —  COMPARE WITH LENOVO\nTap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, tuned"); break;
 		}
 		return b;
 	}
@@ -346,6 +360,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		{
 			filt[i].min_cutoff = mode ? cut[mode] : 1e6; filt[i].beta = beta[mode];
 			eye[i] = mode ? float(filt[i].filter(raw_last[i], dt)) : raw_last[i];
+		}
+		if (!g_set.boe_exact)
+		{
+			// Distance correction: scale along the line from the camera (panel-space origin of the tracker) to the eye
+			for (int i = 0; i < 3; ++i)
+				eye[i] = lens.pos[i] + g_set.dist * (eye[i] - lens.pos[i]);
+			eye[1] += g_set.yoff;
 		}
 		sum_raw += raw_last[0]; sum2_raw += raw_last[0] * raw_last[0]; sum_f += eye[0]; sum2_f += eye[0] * eye[0]; ++n_stat;
 		if (GetTickCount64() - last_stat > 2000 && n_stat > 1)
