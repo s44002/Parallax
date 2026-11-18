@@ -67,6 +67,15 @@ int main(int argc, char **argv)
 	std::printf("monitor     rc=%d  index=%d rect=(%d,%d)-(%d,%d)\n", monitorInfo(&idx, &l, &r, &t, &b), idx, l, t, r, b);
 	std::printf("3D mode=%d camera=%d\n", get3DMode(), cameraState());
 
+	// Camera-to-panel calibration can arrive later than the lens values; give it a few seconds.
+	for (int i = 0; i < 50 && whole[0] == 0 && whole[1] == 0 && whole[2] == 0 && whole[3] == 0 && whole[4] == 0 && whole[5] == 0; ++i)
+	{
+		Sleep(100);
+		getWholeMat(whole);
+		getSixthParam(sixth);
+	}
+	std::printf("wholeMat (after wait) rot=(%.4f, %.4f, %.4f) pos=(%.4f, %.4f, %.4f)\n", whole[0], whole[1], whole[2], whole[3], whole[4], whole[5]);
+	std::printf("sixthParam (after wait) [0..7]=%.4f %.4f %.4f %.4f %.4f %.4f %.1f %.1f\n", sixth[0], sixth[1], sixth[2], sixth[3], sixth[4], sixth[5], sixth[6], sixth[7]);
 	if (switched)
 		set3DMode(false);
 	if (argc > 2 && argv[2][0] == 'q')
