@@ -127,7 +127,8 @@ namespace
 		float center[MAP_GROUPS] = {};   // phase at the middle of each group
 		int pick[MAP_GROUPS];            // chosen bar per group, -1 = none
 		int order[64] = {}, prev[64] = {}; int n_order = 0;   // pick history for undo (group, previous bar)
-		float result[MAP_GROUPS] = {}; bool have_result = false; bool apply = true;
+		float result[MAP_GROUPS] = {}; bool have_result = false;
+		float pick_eye[MAP_GROUPS][3] = {};   // eye position (panel space, before corrections) when each group was picked
 		MapState() { reset_picks(); }
 		void reset_picks() { for (int &p : pick) p = -1; n_order = 0; }
 		int picked() const { int n = 0; for (int p : pick) n += p >= 0; return n; }
@@ -135,6 +136,80 @@ namespace
 	} g_map;
 
 	float wrap_half(float x) { return x - floorf(x + 0.5f); }   // to [-0.5, 0.5)
+	double wrap_half(double x) { return x - floor(x + 0.5); }
+
+	// Correction applied after the map is measured (cycled with M, or keys 1-4)
+	enum Corr { CORR_OFF, CORR_MAP, CORR_FIT_DIST, CORR_FIT_PITCH, CORR_N };
+	const wchar_t *const CORR_NAME[CORR_N] = { L"1  OFF (no correction)", L"2  CLICK MAP (your clicks, as measured)",
+		L"3  FIT: DISTANCE (follows your head)", L"4  FIT: LENS SPACING (follows your head)" };
+	int g_corr = CORR_OFF;
+
+	// Geometry fitted to the clicked map: eye distance scale k (or lens pitch scale s), slant change dA (deg),
+	// phase offset c. Unlike the map, these move with the head because the weaver recomputes the rays per frame.
+	struct Fit { double k = 1, s = 1, dA = 0, c = 0, rms = 0; };
+	Fit g_fit[2];   // 0: distance model, 1: lens-spacing model
+	const Lens *g_lens = nullptr;
+	float g_eye_base[3] = { 0, 0, 550 };   // smoothed eye, before any correction
+
+	// CPU copy of weave.hlsl lens_phase (green subpixel), unwrapped: lens cycles at screen uv (u, v)
+	double lens_cycles(double u, double v, const float eye_in[3], double k, double s, double dA)
+	{
+		const Lens &L = *g_lens;
+		const double xs = (g_set.combo & 1) ? -1 : 1, ys = (g_set.combo & 2) ? -1 : 1;
+		double e[3];
+		for (int i = 0; i < 3; ++i) e[i] = L.pos[i] + k * (eye_in[i] - L.pos[i]);
+		const double px = xs * (u - 0.5) * g_W * L.pixel, py = ys * (v - 0.5) * g_H * L.pixel;
+		const double dx = e[0] - px, dy = e[1] - py;
+		const double d = fmax(sqrt(dx * dx + dy * dy), 1e-4);
+		const double dist = sqrt(e[2] * e[2] + d * d);
+		const double sg = d / dist * 0.659718;
+		const double shift = 0.758 * L.placeheight * sg / sqrt(1.0 - sg * sg);
+		const double rx = px + (px < e[0] ? 1.0 : -1.0) * fabs(dx) * shift / d;
+		const double ry = py + (py < e[1] ? 1.0 : -1.0) * fabs(dy) * shift / d;
+		const double vv = rx - (L.offset - ry * tan((L.angle + dA) * 3.14159265358979 / 180));
+		return vv / (L.pitch * s);
+	}
+
+	void fit_models()
+	{
+		double u[MAP_GROUPS], v[MAP_GROUPS], base[MAP_GROUPS];
+		for (int g = 0; g < MAP_GROUPS; ++g)
+		{
+			const int row = g / MAP_COLS, col = g % MAP_COLS;
+			u[g] = MAP_RECT[0] + (col + (g_map.pick[g] + 0.5) / MAP_BARS) / MAP_COLS * (MAP_RECT[2] - MAP_RECT[0]);   // picked bar's centre
+			v[g] = MAP_RECT[1] + (row + 0.42) / MAP_ROWS * (MAP_RECT[3] - MAP_RECT[1]);
+			base[g] = lens_cycles(u[g], v[g], g_map.pick_eye[g], 1, 1, 0);
+		}
+		// rms of the residual for (k, s, dA), with the best phase offset c in closed form
+		auto eval = [&](double k, double s, double dA, double &c) {
+			double d[MAP_GROUPS];
+			for (int g = 0; g < MAP_GROUPS; ++g) d[g] = g_map.result[g] - (lens_cycles(u[g], v[g], g_map.pick_eye[g], k, s, dA) - base[g]);
+			double sum = 0; for (double x : d) sum += wrap_half(x - d[4]);
+			c = d[4] + sum / MAP_GROUPS;
+			double e2 = 0; for (double x : d) { const double r = wrap_half(x - c); e2 += r * r; }
+			return sqrt(e2 / MAP_GROUPS);
+		};
+		double c0; const double rms0 = eval(1, 1, 0, c0);
+		wlog("[fit] offset only: c=%+.3f rms=%.3f", c0, rms0);
+		for (int m = 0; m < 2; ++m)
+		{
+			Fit best; best.rms = 1e9;
+			for (int i = 0; i <= 350; ++i)
+				for (int j = -50; j <= 50; ++j)
+				{
+					Fit f; f.dA = j * 0.001;
+					if (m == 0) f.k = 0.85 + i * 0.001; else f.s = 0.99965 + i * 0.000002;
+					f.rms = eval(f.k, f.s, f.dA, f.c);
+					if (f.rms < best.rms) best = f;
+				}
+			g_fit[m] = best;
+			wlog("[fit] %s: k=%.3f s=%.6f dAngle=%+.3f deg c=%+.3f rms=%.3f", m == 0 ? "distance" : "lens spacing", best.k, best.s, best.dA, best.c, best.rms);
+			for (int g = 0; g < MAP_GROUPS; ++g)
+				wlog("[fit]   group %d at (%.2f, %.2f) eye (%.0f, %.0f, %.0f): measured %+.3f model %+.3f", g + 1, u[g], v[g],
+					g_map.pick_eye[g][0], g_map.pick_eye[g][1], g_map.pick_eye[g][2], g_map.result[g],
+					best.c + lens_cycles(u[g], v[g], g_map.pick_eye[g], best.k, best.s, best.dA) - base[g]);
+		}
+	}
 
 	void log_map(const char *what, const float *v)
 	{
@@ -165,7 +240,9 @@ namespace
 					const int bar = int((qx * MAP_COLS - floorf(qx * MAP_COLS)) * MAP_BARS);
 					if (g_map.n_order < 64) { g_map.order[g_map.n_order] = g; g_map.prev[g_map.n_order] = g_map.pick[g]; ++g_map.n_order; }
 					g_map.pick[g] = bar;
-					wlog("[pick] round %d group %d bar %d phase %+.3f", g_map.round, g + 1, bar, g_map.bar_phase(g, bar));
+					for (int i = 0; i < 3; ++i) g_map.pick_eye[g][i] = g_eye_base[i];
+					wlog("[pick] round %d group %d bar %d phase %+.3f eye (%.1f, %.1f, %.1f)", g_map.round, g + 1, bar, g_map.bar_phase(g, bar),
+						g_eye_base[0], g_eye_base[1], g_eye_base[2]);
 					g_need_all = false; g_text_dirty = true;
 				}
 			}
@@ -180,6 +257,9 @@ namespace
 			}
 			return 0;
 		case WM_KEYDOWN:
+			// During the guided calibration only the keys it names do anything (no stray tuning keys)
+			if (g_step < 4 && w != VK_ESCAPE && w != VK_RETURN && !(g_step == 3 && (w == 'M' || (w >= '1' && w <= '4'))))
+				return 0;
 			switch (w)
 			{
 			case VK_ESCAPE: g_quit = true; break;
@@ -203,13 +283,17 @@ namespace
 					for (int g = 0; g < MAP_GROUPS; ++g) r[g] = wrap_half(g_map.bar_phase(g, g_map.pick[g]));
 					for (int g = 0; g < MAP_GROUPS; ++g) g_map.result[g] = r[4] + wrap_half(r[g] - r[4]);
 					log_map("map", g_map.result);
-					g_map.have_result = true; g_map.apply = true; g_map.round = 0;
+					g_map.have_result = true; g_map.round = 0;
+					fit_models();
+					g_corr = CORR_OFF;
 					g_set.pattern = 1;
 				}
 				else if (g_step == 3) { g_set.pattern = 0; g_set.guard = true; g_set.band = 0.25f; }
 				if (g_step < 4) ++g_step;
 				wlog("step %d", g_step); log_settings("step"); break;
-			case 'M': if (g_map.have_result) { g_map.apply = !g_map.apply; wlog("[map] apply=%d", g_map.apply); } break;
+			case 'M': if (g_map.have_result) { g_corr = (g_corr + 1) % CORR_N; wlog("[corr] %d", g_corr + 1); } break;
+			case '1': case '2': case '3': case '4':
+				if (g_map.have_result) { g_corr = int(w - '1'); wlog("[corr] %d", g_corr + 1); } break;
 			case 'C': g_set.combo = (g_set.combo + 1) % 8; log_settings("combo"); break;
 			case 'E': g_set.combo ^= 4; log_settings("eye_order"); break;
 			case 'P': g_set.pattern = (g_set.pattern + 1) % 3; log_settings("pattern"); break;
@@ -218,16 +302,8 @@ namespace
 			case 'G': g_set.guard = !g_set.guard; log_settings("guard"); break;
 			case VK_LEFT: g_set.phase -= 0.02f; log_settings("phase"); break;
 			case VK_RIGHT: g_set.phase += 0.02f; log_settings("phase"); break;
-			case VK_UP:
-				if (g_step == 2) { g_set.dist += 0.02f; log_settings("dist"); }
-				else if (g_step == 3) { g_set.yoff += 5.0f; log_settings("yoff"); }
-				else { g_set.guard = true; g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); }
-				break;
-			case VK_DOWN:
-				if (g_step == 2) { g_set.dist -= 0.02f; log_settings("dist"); }
-				else if (g_step == 3) { g_set.yoff -= 5.0f; log_settings("yoff"); }
-				else { g_set.band = fmaxf(0.01f, g_set.band - 0.01f); log_settings("band"); }
-				break;
+			case VK_UP: g_set.guard = true; g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); break;
+			case VK_DOWN: g_set.band = fmaxf(0.01f, g_set.band - 0.01f); log_settings("band"); break;
 			}
 			g_text_dirty = true;
 			return 0;
@@ -324,8 +400,11 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 			swprintf_s(b, L"ROUND %d of 2  —  CLICK THE DARKEST BAR IN EACH GROUP\nClose your RIGHT eye. You see 9 groups of 8 faintly glowing bars (the glow is the leak).\nIn every group, click the bar that is closest to BLACK. A dot marks your choice; click again to change it.\nRight-click undoes.   Groups done: %d of 9.   %s",
 				g_step, g_map.picked(), g_need_all ? L"Pick all 9 groups, then press ENTER." : (g_map.picked() == MAP_GROUPS ? L"All done — press ENTER." : L""));
 			break;
-		case 3: swprintf_s(b, L"CHECK THE CORRECTION\nRight eye closed. The screen should look black; grey haze is the leak.\nPress M to switch the correction:  now %s\nIs the haze darker and more even with it ON?          Press ENTER for the last step.", g_map.apply ? L"ON" : L"OFF"); break;
-		default: swprintf_s(b, L"LAST STEP  —  COMPARE WITH LENOVO\nThe circles are back, with your correction and edge darkening.  Tap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, calibrated"); break;
+		case 3: swprintf_s(b, L"CHECK WHILE MOVING  —  Right eye closed. Black screen; any grey haze is the leak.\nNow showing:   %s\nPress M for the next setting (4 in total). For each one: sit normally, lean closer, lean back, move your head left and right.\nWhich number stays DARKEST while you move?  Remember it, then press ENTER.", CORR_NAME[g_corr]); break;
+		default:
+			if (g_set.boe_exact) swprintf_s(b, L"LAST STEP  —  COMPARE WITH LENOVO\nThe circles are back.  Tap B to switch.   Now showing:  LENOVO’s weaving\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.");
+			else swprintf_s(b, L"LAST STEP  —  COMPARE WITH LENOVO\nThe circles are back.  Tap B to switch.   Now showing:  PARALLAX, setting %s\nCheck with one eye closed, then the other: which shows the faint second circle less?   (M / 1-4 change the setting)\nPress ESC to finish.", CORR_NAME[g_corr]);
+			break;
 		}
 		return b;
 	}
@@ -383,6 +462,18 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		rc ? " (refraction set)" : "", lens.pitch, lens.pixel, lens.placeheight, lens.offset, lens.angle, lens.zadd,
 		lens.rot[0], lens.rot[1], lens.rot[2], lens.pos[0], lens.pos[1], lens.pos[2]);
 	if (lens.pitch == 0) { wlog("no lens calibration; aborting"); return 2; }
+	g_lens = &lens;
+	// Offline check: own_weave_test.exe fit eye_x eye_y eye_z v1..v9  (fits a logged map, no window)
+	if (cmd && wcsncmp(cmd, L"fit", 3) == 0)
+	{
+		const wchar_t *s = cmd + 3; wchar_t *end = nullptr;
+		float e[3]; for (float &x : e) { x = wcstof(s, &end); s = end; }
+		g_W = GetSystemMetrics(SM_CXSCREEN); g_H = GetSystemMetrics(SM_CYSCREEN);
+		for (int g = 0; g < MAP_GROUPS; ++g) { g_map.result[g] = wcstof(s, &end); s = end; g_map.pick[g] = MAP_BARS / 2; for (int i = 0; i < 3; ++i) g_map.pick_eye[g][i] = e[i]; }
+		fit_models();
+		if (g_log) fclose(g_log);
+		return 0;
+	}
 
 	WNDCLASSW wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = inst; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.lpszClassName = L"ParallaxOwnWeave";
 	RegisterClassW(&wc);
@@ -458,11 +549,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 			filt[i].min_cutoff = mode ? cut[mode] : 1e6; filt[i].beta = beta[mode];
 			eye[i] = mode ? float(filt[i].filter(raw_last[i], dt)) : raw_last[i];
 		}
+		for (int i = 0; i < 3; ++i) g_eye_base[i] = eye[i];
+		// Active correction (after the map is measured)
+		const bool corr_on = !g_set.boe_exact && g_map.have_result && g_map.round == 0;
+		const Fit *fit = corr_on && g_corr == CORR_FIT_DIST ? &g_fit[0] : corr_on && g_corr == CORR_FIT_PITCH ? &g_fit[1] : nullptr;
 		if (!g_set.boe_exact)
 		{
 			// Distance correction: scale along the line from the camera (panel-space origin of the tracker) to the eye
+			const double k = g_set.dist * (fit ? fit->k : 1.0);
 			for (int i = 0; i < 3; ++i)
-				eye[i] = lens.pos[i] + g_set.dist * (eye[i] - lens.pos[i]);
+				eye[i] = float(lens.pos[i] + k * (eye[i] - lens.pos[i]));
 			eye[1] += g_set.yoff;
 		}
 		sum_raw += raw_last[0]; sum2_raw += raw_last[0] * raw_last[0]; sum_f += eye[0]; sum2_f += eye[0] * eye[0]; ++n_stat;
@@ -483,9 +579,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 			ctx->UpdateSubresource(text_tex, 0, nullptr, text_pixels.data(), TW * 4, 0);
 			g_text_dirty = false;
 		}
-		const float map_mode = g_set.boe_exact ? 0.f : (g_map.round > 0 ? 1.f : (g_map.have_result && g_map.apply ? 2.f : 0.f));
-		WeaveCB wcb = { lens.pixel, lens.placeheight, lens.pitch, lens.angle, lens.offset, float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
-			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, hud.phase, hud.guard,
+		const float map_mode = g_set.boe_exact ? 0.f : (g_map.round > 0 ? 1.f : (corr_on && g_corr == CORR_MAP ? 2.f : 0.f));
+		WeaveCB wcb = { lens.pixel, lens.placeheight, float(lens.pitch * (fit ? fit->s : 1.0)), float(lens.angle + (fit ? fit->dA : 0.0)), lens.offset,
+			float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
+			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, float(hud.phase + (fit ? fit->c : 0.0)), hud.guard,
 			{ map_mode, float(MAP_COLS), float(MAP_ROWS), float(MAP_BARS) }, { MAP_RECT[0], MAP_RECT[1], MAP_RECT[2], MAP_RECT[3] }, { g_map.span, 0, 0, 0 }, {} };
 		for (int g = 0; g < MAP_GROUPS; ++g) wcb.map_values[g] = g_map.round > 0 ? g_map.center[g] : g_map.result[g];
 		ctx->UpdateSubresource(hud_cb, 0, nullptr, &hud, 0, 0);

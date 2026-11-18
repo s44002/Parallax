@@ -94,6 +94,11 @@ Best phase per group (rows top to bottom, columns left to right; fine-round bar 
   eye-distance (or pitch) error. Bottom row is flat near 0. Mean +0.016, vertical trend small (-0.02).
   The residuals of a plane fit are about +/-0.04, roughly one fine bar, so the noise level is similar.
 - Group 3 (top right) landed on the edge of its fine range in round 2 (bar 0), so that value may be clipped.
+- Geometry fit of this map (`own_weave_test.exe fit -23.8 121.9 576.9 <9 values>`): **distance scale k = 1.056**,
+  slant change ~0, c = +0.023, rms 0.032 (offset-only rms 0.051). That matches the user's independent
+  by-eye best of 1.06, so the eye tracker probably underestimates distance by ~5-6% (an IPD/face-size
+  assumption would do this). A lens-pitch scale (s = 0.999938) fits equally well at one distance; the
+  "check while moving" step (settings 3 vs 4) tells them apart. The bottom row fits worst.
 - Open: is it repeatable (run again), and can a geometry fit (distance factor + phase offset, perhaps
   slant) replace the per-position map so the correction holds when the head moves?
 
