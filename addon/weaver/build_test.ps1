@@ -13,7 +13,7 @@ $vs = & "$installer\vswhere.exe" -latest -products * -requires Microsoft.VisualS
 @echo off
 set "PATH=$installer;%PATH%"
 call "$vs\VC\Auxiliary\Build\vcvars64.bat" >nul || exit /b 9
-cl /nologo /O2 /MT /EHsc /std:c++20 /W3 /Fo"$out\\" "$here\own_weave_test.cpp" /Fe"$out\own_weave_test.exe" /link user32.lib /SUBSYSTEM:WINDOWS
+cl /nologo /O2 /MT /EHsc /std:c++20 /W3 /Fo"$out\\" "$here\own_weave_test.cpp" /Fe"$out\own_weave_test.exe" /link user32.lib gdi32.lib /SUBSYSTEM:WINDOWS
 "@ | Set-Content "$out\build.bat" -Encoding ascii
 $ErrorActionPreference = 'Continue'
 cmd /c "`"$out\build.bat`"" 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match 'error|warning' }

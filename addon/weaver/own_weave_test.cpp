@@ -24,6 +24,8 @@
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
 #pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "gdi32.lib")
+#include <vector>
 
 namespace
 {
@@ -104,6 +106,8 @@ namespace
 
 	bool g_quit = false;
 	Settings g_set;
+	int g_step = 0;            // guided walkthrough: 0 intro, 1 align, 2 darken edges, 3 compare
+	bool g_text_dirty = true;
 
 	void log_settings(const char *why)
 	{
@@ -122,6 +126,12 @@ namespace
 			switch (w)
 			{
 			case VK_ESCAPE: g_quit = true; break;
+			case VK_RETURN:
+				if (g_step < 3) ++g_step;
+				if (g_step == 1) { g_set.pattern = 1; g_set.boe_exact = false; }
+				if (g_step == 2) { g_set.pattern = 0; g_set.guard = true; }
+				if (g_step == 3) { g_set.pattern = 0; }
+				wlog("step %d", g_step); log_settings("step"); break;
 			case 'C': g_set.combo = (g_set.combo + 1) % 8; log_settings("combo"); break;
 			case 'E': g_set.combo ^= 4; log_settings("eye_order"); break;
 			case 'P': g_set.pattern = (g_set.pattern + 1) % 3; log_settings("pattern"); break;
@@ -130,9 +140,10 @@ namespace
 			case 'G': g_set.guard = !g_set.guard; log_settings("guard"); break;
 			case VK_LEFT: g_set.phase -= 0.02f; log_settings("phase"); break;
 			case VK_RIGHT: g_set.phase += 0.02f; log_settings("phase"); break;
-			case VK_UP: g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); break;
+			case VK_UP: g_set.guard = true; g_set.band = fminf(0.25f, g_set.band + 0.01f); log_settings("band"); break;
 			case VK_DOWN: g_set.band = fmaxf(0.01f, g_set.band - 0.01f); log_settings("band"); break;
 			}
+			g_text_dirty = true;
 			return 0;
 		}
 		return DefWindowProcW(h, m, w, l);
@@ -140,7 +151,9 @@ namespace
 
 	// Side-by-side test pattern + HUD (identical in both eyes)
 	const char PATTERN_HLSL[] = R"(
-cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, Pattern; };
+cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, Pattern; float TextFrac, h1, h2, h3; };
+Texture2D Text : register(t0);
+SamplerState Linear : register(s0);
 float box(float2 p, float2 h) { return all(abs(p) < h) ? 1.0 : 0.0; }
 float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
@@ -155,13 +168,12 @@ float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	if (box(p - float2(right ? -disparity : disparity, 0.30), float2(0.07, 0.07)) > 0) col = float3(1.0, 0.82, 0.2);
 	// Leak screens: one eye pure black, the other pure white; the haze seen in the black eye is the leak
 	if (Pattern > 0.5) col = (Pattern < 1.5) == right ? 1.0 : 0.0;
-	// HUD
-	for (int i = 0; i < 8; ++i) if (i < Combo && length(p - float2((i - (Combo - 1) * 0.5) * 0.06, -0.45)) < 0.018) col = 1.0;
-	for (int j = 0; j < 2; ++j) if (j < Smoothing && length(p - float2(-0.30 + j * 0.05, -0.39)) < 0.015) col = float3(0.3, 1.0, 0.3);
-	if (BoeExact > 0.5 && box(p - float2(0.30, -0.39), float2(0.02, 0.02)) > 0) col = float3(1.0, 0.2, 0.2);
-	if (box(p - float2(0, -0.34), float2(0.20, 0.003)) > 0) col = 0.4;
-	if (box(p - float2(clamp(Phase, -0.5, 0.5) * 0.4, -0.34), float2(0.004, 0.015)) > 0) col = float3(0.25, 0.9, 1.0);
-	if (box(p - float2(-0.20 + Band * 0.8, -0.30), float2(Band * 0.8, 0.006)) > 0) col = Guard > 0.5 ? float3(1.0, 0.25, 0.85) : float3(1.0, 0.82, 0.2);
+	// Instructions (same in both eyes): white text on a dark band at the top
+	if (e.y < TextFrac)
+	{
+		const float m = Text.Sample(Linear, float2(e.x, e.y / TextFrac)).g;
+		col = lerp(col * 0.10, float3(1.0, 1.0, 1.0), m);
+	}
 	return float4(col, 1.0);
 }
 )";
@@ -193,7 +205,42 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 	}
 
 	struct alignas(16) WeaveCB { float pixel, placeheight, pitch, angle, offset, width, height, reverse, eye[3], band, xsign, ysign, phase, guard; };
-	struct alignas(16) HudCB { float combo, smoothing, boe_exact, phase, band, guard, aspect, pad; };
+	struct alignas(16) HudCB { float combo, smoothing, boe_exact, phase, band, guard, aspect, pattern, text_frac, h1, h2, h3; };
+
+	std::wstring step_text()
+	{
+		wchar_t b[1024];
+		switch (g_step)
+		{
+		case 0: swprintf_s(b, L"PARALLAX 3D WEAVING TEST\nSit the way you normally play.\nPress ENTER to start.     (ESC quits at any time)"); break;
+		case 1: swprintf_s(b, L"STEP 1 of 3  —  ALIGN THE LENS\nClose your RIGHT eye and keep it closed. The screen should look black.\nAny grey haze is light leaking in from the other eye.\nTap ← or → slowly and stop where the haze is DARKEST.\nAlignment: %+.2f          Press ENTER when done.", g_set.phase); break;
+		case 2: swprintf_s(b, L"STEP 2 of 3  —  DARKEN THE LEAKING EDGES\nKeep your RIGHT eye closed: you should see the CYAN circle. A faint MAGENTA circle is the leak.\nTap ↑ to darken the leaking pixels, ↓ to back off.\nMake magenta as faint as you can while cyan stays bright.\nStrength: %.2f          Press ENTER when done.", g_set.band); break;
+		default: swprintf_s(b, L"STEP 3 of 3  —  COMPARE WITH LENOVO\nTap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, tuned"); break;
+		}
+		return b;
+	}
+
+	// Renders the step text with GDI into a BGRA buffer (white on black, centred)
+	void render_text(const std::wstring &text, int w, int h, std::vector<unsigned char> &out)
+	{
+		BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof(bi.bmiHeader); bi.bmiHeader.biWidth = w; bi.bmiHeader.biHeight = -h;
+		bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32; bi.bmiHeader.biCompression = BI_RGB;
+		void *bits = nullptr;
+		HDC dc = CreateCompatibleDC(nullptr);
+		HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+		HGDIOBJ old_bmp = SelectObject(dc, bmp);
+		HFONT font = CreateFontW(-(h / 9), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, ANTIALIASED_QUALITY, 0, L"Segoe UI");
+		HGDIOBJ old_font = SelectObject(dc, font);
+		RECT rc = { w / 20, h / 14, w - w / 20, h };
+		RECT all = { 0, 0, w, h };
+		FillRect(dc, &all, (HBRUSH)GetStockObject(BLACK_BRUSH));
+		SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(255, 255, 255));
+		DrawTextW(dc, text.c_str(), -1, &rc, DT_CENTER | DT_WORDBREAK);
+		GdiFlush();
+		out.assign((unsigned char *)bits, (unsigned char *)bits + size_t(w) * h * 4);
+		SelectObject(dc, old_font); DeleteObject(font);
+		SelectObject(dc, old_bmp); DeleteObject(bmp); DeleteDC(dc);
+	}
 }
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
@@ -261,6 +308,17 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 	ID3D11Buffer *hud_cb = nullptr; dev3d->CreateBuffer(&cbd, nullptr, &hud_cb);
 	const D3D11_VIEWPORT vp = { 0, 0, float(W), float(H), 0, 1 };
 
+	// On-screen instructions: GDI text in a BGRA texture shown at the top of both eyes' images
+	const int TW = W, TH = int(H * 0.27f);
+	D3D11_TEXTURE2D_DESC xd = {}; xd.Width = TW; xd.Height = TH; xd.MipLevels = 1; xd.ArraySize = 1; xd.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+	xd.SampleDesc.Count = 1; xd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+	ID3D11Texture2D *text_tex = nullptr; dev3d->CreateTexture2D(&xd, nullptr, &text_tex);
+	ID3D11ShaderResourceView *text_srv = nullptr; dev3d->CreateShaderResourceView(text_tex, nullptr, &text_srv);
+	D3D11_SAMPLER_DESC smp = {}; smp.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+	smp.AddressU = smp.AddressV = smp.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; smp.MaxLOD = D3D11_FLOAT32_MAX;
+	ID3D11SamplerState *linear = nullptr; dev3d->CreateSamplerState(&smp, &linear);
+	std::vector<unsigned char> text_pixels;
+
 	et.set3DMode(true);
 	wlog("3D mode on, %dx%d", W, H);
 	log_settings("start");
@@ -298,7 +356,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		}
 
 		const HudCB hud = { float(g_set.combo + 1), float(g_set.boe_exact ? 0 : g_set.smoothing), g_set.boe_exact ? 1.f : 0.f,
-			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, float(g_set.pattern) };
+			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, float(g_set.pattern), float(TH) / H, 0, 0, 0 };
+		if (g_text_dirty)
+		{
+			render_text(step_text(), TW, TH, text_pixels);
+			ctx->UpdateSubresource(text_tex, 0, nullptr, text_pixels.data(), TW * 4, 0);
+			g_text_dirty = false;
+		}
 		const WeaveCB wcb = { lens.pixel, lens.placeheight, lens.pitch, lens.angle, lens.offset, float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
 			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, hud.phase, hud.guard };
 		ctx->UpdateSubresource(hud_cb, 0, nullptr, &hud, 0, 0);
@@ -313,7 +377,10 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		ctx->OMSetRenderTargets(1, &sbs_rtv, nullptr);
 		ctx->PSSetShader(pattern_ps, nullptr, 0);
 		ctx->PSSetConstantBuffers(0, 1, &hud_cb);
+		ctx->PSSetShaderResources(0, 1, &text_srv);
+		ctx->PSSetSamplers(0, 1, &linear);
 		ctx->Draw(3, 0);
+		ctx->PSSetShaderResources(0, 1, &null_srv);
 
 		ctx->OMSetRenderTargets(1, &bb_rtv, nullptr);
 		ctx->PSSetShader(weave_ps, nullptr, 0);
