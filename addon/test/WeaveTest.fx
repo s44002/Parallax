@@ -10,6 +10,7 @@
 // into the wrong eye). The wrong circle bright = views reaching the wrong eyes.
 
 uniform float timer < source = "timer"; >;
+uniform int RunIndex < ui_type = "slider"; ui_min = 0; ui_max = 9; > = 0; // set per run by weave_test.ps1; shown as dots
 
 void VS(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD)
 {
@@ -42,6 +43,11 @@ float4 PS(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	const float disparity = 0.0125;
 	if (box(p - float2(right ? -disparity : disparity, 0.30), float2(0.07, 0.07)) > 0)
 		col = float3(1.0, 0.82, 0.2);
+
+	// Run number: RunIndex white dots along the top, same for both eyes
+	for (int i = 0; i < RunIndex; ++i)
+		if (length(p - float2((i - (RunIndex - 1) * 0.5) * 0.09, -0.40)) < 0.025)
+			col = 1.0;
 
 	// Fine vertical stripes along the bottom in both eyes: shimmer or colour fringes here hint at a
 	// weave phase/resolution mismatch.

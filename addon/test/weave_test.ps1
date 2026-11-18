@@ -7,9 +7,13 @@
 # Close your right eye: you should see ONLY the cyan circle (left). Close your left eye: ONLY the magenta
 # circle (right). Click or press Esc to end early.
 #   .\addon\test\weave_test.ps1 -Predictor studio  # 3D Studio's newer boe_ET_Predict (1.0.0.0, Aug 2025)
+#   .\addon\test\weave_test.ps1 -Delays 0,30,65,110 -Seconds 30
+#       one run per eye-prediction delay (EyePreDelay.ini); the number of white dots at the top is the run
+#       number, and a click moves on to the next run
 param(
     [ValidateSet('official', 'lenovo')] [string] $ReShade = 'official',
     [ValidateSet('game', 'studio')] [string] $Predictor = 'game',
+    [int[]] $Delays = @(),
     [int] $Seconds = 90
 )
 $ErrorActionPreference = 'Stop'
@@ -60,8 +64,18 @@ $py = Join-Path $root '.venv\Scripts\python.exe'
 $beacon = Start-Process $py -ArgumentList '-m', 'parallax', 'beacon' -WorkingDirectory $root -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Milliseconds 800
-    $host_ = Start-Process "$work\host.exe" -ArgumentList '--fullscreen', $Seconds -WorkingDirectory $work -PassThru
-    $host_.WaitForExit()
+    $runs = if ($Delays.Count) { $Delays } else { @($null) }
+    for ($i = 0; $i -lt $runs.Count; $i++) {
+        $preset = @('Techniques=SuperDepth3D@SuperDepth3D.fx', 'TechniqueSorting=SuperDepth3D@SuperDepth3D.fx')
+        if ($null -ne $runs[$i]) {
+            Set-Content "$work\EyePreDelay.ini" "Delay=$($runs[$i]),1,0,0" -Encoding ascii
+            $preset += @('', '[SuperDepth3D.fx]', "RunIndex=$($i + 1)")
+            Write-Host "Run $($i + 1): Delay=$($runs[$i])"
+        }
+        [IO.File]::WriteAllLines("$work\ReShadePreset.ini", $preset)
+        $host_ = Start-Process "$work\host.exe" -ArgumentList '--fullscreen', $Seconds -WorkingDirectory $work -PassThru
+        $host_.WaitForExit()
+    }
 } finally {
     if (-not $beacon.HasExited) { Stop-Process -Id $beacon.Id -Force }
 }
