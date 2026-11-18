@@ -63,6 +63,20 @@ eye with **refraction through the cover glass** (`0.659718` = 1/1.516, `0.758` t
 3x3 box-filtered texture sampling (`0.111111` weights), separate Left/Right textures and NLayoutMode
 (Normal/Reverse; BOE.SOT defaults to Reverse). To be translated back to HLSL before reuse.
 
+## Results so far (2026-11-18, `own_weave_test.cpp`, judged by the user on the panel)
+
+- `weave.hlsl` matches BOE's original RC shader (max diff 0.0095, `compare_boe.cpp`).
+- This unit needs the refraction set (SixthParam[6] = 10000) and a 0.36 zadd; WholeMat camera pos
+  (-9.7, 130.8, 1.1) mm, rot (-0.64, -0.11, -0.16) deg (read after a short wait).
+- Orientation: pixel x as-is, pixel y flipped (`YSign = -1`); combos 3 and 7 (eye order) looked best.
+- At BOE-exact settings the leak looks like Lenovo's (dim but visible other-eye image, flicker); eye
+  smoothing alone made no visible difference.
+- User-tuned: distance correction **1.06** (scale eye position along the camera ray), alignment
+  (phase) **+0.04**, guard strength (band) **0.25**. Result: haze darker than Lenovo's and without the
+  "cloud", but **only mildly better**; residual haze tinted red on the right, blue on the left (per-subpixel
+  phase still varies across x).
+- A grey "cloud" that moved between screen halves as phase changed was the tell for the distance error.
+
 ## Plan
 
 1. Translate the Windows compute shader to readable HLSL; reproduce BOE's output exactly in the test host
