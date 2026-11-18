@@ -109,6 +109,22 @@ Best phase per group (rows top to bottom, columns left to right; fine-round bar 
 - Systematic misfit in both runs: the bottom row is flat (the model expects a left-to-right slope), so bottom
   left reads about +0.06 against the model. The "FIT + DETAIL" setting adds the leftover per area as a
   fixed screen-space touch-up on top of the head-tracked fit.
+- Settings 3 (fit) and 4 (fit + detail) looked the same while moving. The user's description: "based on angle
+  everything changes"; with the head to the left, haze comes from a top corner on the left side; to the right it
+  is even. So the remaining error is **head-position dependent**, not a fixed screen pattern.
+- **Third run, laptop off its stand, centred, farther away** (eye ~(15, 113, 620) mm vs ~(0, 115, 550) on the
+  stand). Map `+0.047 +0.047 +0.141 | -0.047 +0.047 +0.172 | -0.016 -0.016 +0.047`. Fit **k = 1.064**,
+  dAngle +0.005, **c = +0.068**, rms 0.031. The distance scale is the same as on the stand (1.056 / 1.072 / 1.064)
+  at a different distance, so k is solid. But the overall phase **c moved from about +0.02 to +0.07**: this is
+  the head-dependent part.
+- The leftover per-area detail only partly repeats between sessions (middle-left about -0.04, bottom-left
+  +0.04 to +0.06, bottom-right about -0.035 in both), so it is part panel and part noise.
+- Saved calibration is now the off-stand run; the on-stand one is in `weaver_calibration.on-stand.ini`.
+  Run logs are in `.build/own-weave/run-*.log`.
+- **Next:** calibrate at several head positions (centre, about a head-width left, right; the user stopped
+  before the left run) and fit how c varies with the eye position. Candidates: lateral bias or scale of the
+  tracked eye x, camera yaw in WholeMat, or eye-to-lens timing (latency while moving). Then put the result
+  into the game add-on.
 - Open: is it repeatable (run again), and can a geometry fit (distance factor + phase offset, perhaps
   slant) replace the per-position map so the correction holds when the head moves?
 
