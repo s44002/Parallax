@@ -110,8 +110,35 @@ namespace
 
 	bool g_quit = false;
 	Settings g_set;
-	int g_step = 0;            // guided walkthrough: 0 intro, 1 align, 2 distance, 3 height, 4 darken edges, 5 compare
+	int g_step = 0;            // guided walkthrough: 0 intro, 1 coarse map, 2 fine map, 3 check correction, 4 compare
 	bool g_text_dirty = true;
+	bool g_need_all = false;   // user pressed Enter before picking every group
+	int g_W = 0, g_H = 0;
+
+	// Phase-map calibration: 3x3 groups of 8 bars across the screen; with the right eye closed the user clicks
+	// the darkest bar in each group, giving the best lens phase at 9 places (coarse round, then fine).
+	constexpr int MAP_COLS = 3, MAP_ROWS = 3, MAP_BARS = 8, MAP_GROUPS = MAP_COLS * MAP_ROWS;
+	constexpr float MAP_RECT[4] = { 0.03f, 0.31f, 0.97f, 0.98f };
+	struct MapState
+	{
+		int round = 0;                   // 0 none, 1 coarse, 2 fine
+		float span = 1.0f;               // phase range covered by one group's bars
+		float center[MAP_GROUPS] = {};   // phase at the middle of each group
+		int pick[MAP_GROUPS];            // chosen bar per group, -1 = none
+		int order[64] = {}, prev[64] = {}; int n_order = 0;   // pick history for undo (group, previous bar)
+		float result[MAP_GROUPS] = {}; bool have_result = false; bool apply = true;
+		MapState() { reset_picks(); }
+		void reset_picks() { for (int &p : pick) p = -1; n_order = 0; }
+		int picked() const { int n = 0; for (int p : pick) n += p >= 0; return n; }
+		float bar_phase(int g, int b) const { return center[g] + (b - (MAP_BARS - 1) * 0.5f) * span / MAP_BARS; }
+	} g_map;
+
+	float wrap_half(float x) { return x - floorf(x + 0.5f); }   // to [-0.5, 0.5)
+
+	void log_map(const char *what, const float *v)
+	{
+		wlog("[%s] %+.3f %+.3f %+.3f | %+.3f %+.3f %+.3f | %+.3f %+.3f %+.3f", what, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8]);
+	}
 
 	void log_settings(const char *why)
 	{
@@ -125,17 +152,63 @@ namespace
 		switch (m)
 		{
 		case WM_DESTROY: PostQuitMessage(0); return 0;
-		case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: SetForegroundWindow(h); SetFocus(h); return 0;   // click = focus; only Esc quits
+		case WM_LBUTTONDOWN:
+			SetForegroundWindow(h); SetFocus(h);
+			if (g_map.round > 0 && g_W > 0)
+			{
+				const float u = float(short(LOWORD(l)) + 0.5f) / g_W, v = float(short(HIWORD(l)) + 0.5f) / g_H;
+				const float qx = (u - MAP_RECT[0]) / (MAP_RECT[2] - MAP_RECT[0]), qy = (v - MAP_RECT[1]) / (MAP_RECT[3] - MAP_RECT[1]);
+				if (qx >= 0 && qx < 1 && qy >= 0 && qy < 1)
+				{
+					const int g = int(qy * MAP_ROWS) * MAP_COLS + int(qx * MAP_COLS);
+					const int bar = int((qx * MAP_COLS - floorf(qx * MAP_COLS)) * MAP_BARS);
+					if (g_map.n_order < 64) { g_map.order[g_map.n_order] = g; g_map.prev[g_map.n_order] = g_map.pick[g]; ++g_map.n_order; }
+					g_map.pick[g] = bar;
+					wlog("[pick] round %d group %d bar %d phase %+.3f", g_map.round, g + 1, bar, g_map.bar_phase(g, bar));
+					g_need_all = false; g_text_dirty = true;
+				}
+			}
+			return 0;
+		case WM_RBUTTONDOWN:   // undo the last pick
+			if (g_map.round > 0 && g_map.n_order > 0)
+			{
+				--g_map.n_order;
+				const int g = g_map.order[g_map.n_order];
+				g_map.pick[g] = g_map.prev[g_map.n_order];
+				wlog("[undo] group %d -> bar %d", g + 1, g_map.pick[g]); g_text_dirty = true;
+			}
+			return 0;
 		case WM_KEYDOWN:
 			switch (w)
 			{
 			case VK_ESCAPE: g_quit = true; break;
 			case VK_RETURN:
-				if (g_step < 5) ++g_step;
-				if (g_step >= 1 && g_step <= 3) { g_set.pattern = 1; g_set.boe_exact = false; }
-				if (g_step == 4) { g_set.pattern = 0; g_set.guard = true; }
-				if (g_step == 5) { g_set.pattern = 0; }
+				if ((g_step == 1 || g_step == 2) && g_map.picked() < MAP_GROUPS) { g_need_all = true; break; }
+				if (g_step == 0)
+				{   // coarse round: plain BOE geometry, each group's 8 bars span a whole lens
+					g_set = Settings(); g_set.phase = 0; g_set.smoothing = 2;
+					g_map = MapState(); g_map.round = 1; g_map.span = 1.0f;
+					g_set.pattern = 3;
+				}
+				else if (g_step == 1)
+				{   // fine round: a quarter lens around each coarse pick
+					for (int g = 0; g < MAP_GROUPS; ++g) g_map.center[g] = g_map.bar_phase(g, g_map.pick[g]);
+					log_map("coarse", g_map.center);
+					g_map.reset_picks(); g_map.round = 2; g_map.span = 0.25f;
+				}
+				else if (g_step == 2)
+				{   // result, unwrapped around the centre group so the bilinear map has no 0/1 jumps
+					float r[MAP_GROUPS];
+					for (int g = 0; g < MAP_GROUPS; ++g) r[g] = wrap_half(g_map.bar_phase(g, g_map.pick[g]));
+					for (int g = 0; g < MAP_GROUPS; ++g) g_map.result[g] = r[4] + wrap_half(r[g] - r[4]);
+					log_map("map", g_map.result);
+					g_map.have_result = true; g_map.apply = true; g_map.round = 0;
+					g_set.pattern = 1;
+				}
+				else if (g_step == 3) { g_set.pattern = 0; g_set.guard = true; g_set.band = 0.25f; }
+				if (g_step < 4) ++g_step;
 				wlog("step %d", g_step); log_settings("step"); break;
+			case 'M': if (g_map.have_result) { g_map.apply = !g_map.apply; wlog("[map] apply=%d", g_map.apply); } break;
 			case 'C': g_set.combo = (g_set.combo + 1) % 8; log_settings("combo"); break;
 			case 'E': g_set.combo ^= 4; log_settings("eye_order"); break;
 			case 'P': g_set.pattern = (g_set.pattern + 1) % 3; log_settings("pattern"); break;
@@ -163,9 +236,10 @@ namespace
 
 	// Side-by-side test pattern + HUD (identical in both eyes)
 	const char PATTERN_HLSL[] = R"(
-cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, Pattern; float TextFrac, h1, h2, h3; };
+cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, Pattern; float TextFrac, h1, h2, h3; float4 Grid; float4 Rect; float4 Picks[3]; };
 Texture2D Text : register(t0);
 SamplerState Linear : register(s0);
+float pick_of(int i) { return Picks[i >> 2][i & 3]; }
 float box(float2 p, float2 h) { return all(abs(p) < h) ? 1.0 : 0.0; }
 float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
@@ -179,7 +253,26 @@ float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	const float disparity = 0.0125;
 	if (box(p - float2(right ? -disparity : disparity, 0.30), float2(0.07, 0.07)) > 0) col = float3(1.0, 0.82, 0.2);
 	// Leak screens: one eye pure black, the other pure white; the haze seen in the black eye is the leak
-	if (Pattern > 0.5) col = (Pattern < 1.5) == right ? 1.0 : 0.0;
+	if (Pattern > 0.5 && Pattern < 2.5) col = (Pattern < 1.5) == right ? 1.0 : 0.0;
+	// Mapping bars: right eye sees white bars on black, left eye sees black; the glow seen with the left eye is
+	// the leak, and the weaver gives every bar a different lens phase. Pick markers and group separators: both eyes.
+	if (Pattern > 2.5)
+	{
+		col = 0.0;
+		const float2 q = (e - Rect.xy) / (Rect.zw - Rect.xy);
+		if (all(q >= 0.0) && all(q < 1.0))
+		{
+			const int cols = (int)Grid.y, rows = (int)Grid.z;
+			const float2 cell = frac(q * float2(cols, rows));
+			const int g = (int)(q.y * rows) * cols + (int)(q.x * cols);
+			const float bx = cell.x * Grid.w;
+			const int bar = (int)bx;
+			const float in_bar = frac(bx);
+			if (right && in_bar > 0.14 && in_bar < 0.86 && cell.y > 0.06 && cell.y < 0.78) col = 1.0;
+			if (pick_of(g) == bar && in_bar > 0.30 && in_bar < 0.70 && cell.y > 0.82 && cell.y < 0.90) col = 1.0;
+			if (cell.y > 0.95 && cell.y < 0.962 && cell.x > 0.02 && cell.x < 0.98) col = 0.35;
+		}
+	}
 	// Instructions (same in both eyes): white text on a dark band at the top
 	if (e.y < TextFrac)
 	{
@@ -216,20 +309,22 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 		return s;
 	}
 
-	struct alignas(16) WeaveCB { float pixel, placeheight, pitch, angle, offset, width, height, reverse, eye[3], band, xsign, ysign, phase, guard; };
-	struct alignas(16) HudCB { float combo, smoothing, boe_exact, phase, band, guard, aspect, pattern, text_frac, h1, h2, h3; };
+	struct alignas(16) WeaveCB { float pixel, placeheight, pitch, angle, offset, width, height, reverse, eye[3], band, xsign, ysign, phase, guard;
+		float map_grid[4], map_rect[4], map_span[4], map_values[12]; };
+	struct alignas(16) HudCB { float combo, smoothing, boe_exact, phase, band, guard, aspect, pattern, text_frac, h1, h2, h3; float grid[4], rect[4], picks[12]; };
 
 	std::wstring step_text()
 	{
 		wchar_t b[1024];
 		switch (g_step)
 		{
-		case 0: swprintf_s(b, L"PARALLAX 3D WEAVING TEST\nSit the way you normally play.\nPress ENTER to start.     (ESC quits at any time)"); break;
-		case 1: swprintf_s(b, L"STEP 1 of 5  —  ALIGN THE LENS\nClose your RIGHT eye and keep it closed. The screen should look black; grey haze is the leak.\nTap ← or → slowly and stop where the haze is DARKEST overall.\nAlignment: %+.2f          Press ENTER when done.", g_set.phase); break;
-		case 2: swprintf_s(b, L"STEP 2 of 5  —  BALANCE LEFT AND RIGHT (distance)\nRight eye still closed. If one half of the screen is brighter than the other,\ntap ↑ or ↓ until both halves look equally dark. ← → still re-align if needed.\nDistance: %.2f   Alignment: %+.2f          Press ENTER when done.", g_set.dist, g_set.phase); break;
-		case 3: swprintf_s(b, L"STEP 3 of 5  —  BALANCE TOP AND BOTTOM (eye height)\nRight eye still closed. If the top is hazier than the bottom (or the other way),\ntap ↑ or ↓ until top and bottom look equally dark. ← → still re-align if needed.\nEye height: %+.0f mm   Alignment: %+.2f          Press ENTER when done.", g_set.yoff, g_set.phase); break;
-		case 4: swprintf_s(b, L"STEP 4 of 5  —  DARKEN THE LEAKING EDGES\nKeep your RIGHT eye closed: you should see the CYAN circle. A faint MAGENTA circle is the leak.\nTap ↑ to darken the leaking pixels, ↓ to back off.\nMake magenta as faint as you can while cyan stays bright.\nStrength: %.2f          Press ENTER when done.", g_set.band); break;
-		default: swprintf_s(b, L"STEP 5 of 5  —  COMPARE WITH LENOVO\nTap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, tuned"); break;
+		case 0: swprintf_s(b, L"PARALLAX 3D CALIBRATION\nSit the way you normally play and keep roughly still.\nYou will close your RIGHT eye and click the darkest bar in each of 9 groups, twice.\nPress ENTER to start.     (ESC quits at any time)"); break;
+		case 1: case 2:
+			swprintf_s(b, L"ROUND %d of 2  —  CLICK THE DARKEST BAR IN EACH GROUP\nClose your RIGHT eye. You see 9 groups of 8 faintly glowing bars (the glow is the leak).\nIn every group, click the bar that is closest to BLACK. A dot marks your choice; click again to change it.\nRight-click undoes.   Groups done: %d of 9.   %s",
+				g_step, g_map.picked(), g_need_all ? L"Pick all 9 groups, then press ENTER." : (g_map.picked() == MAP_GROUPS ? L"All done — press ENTER." : L""));
+			break;
+		case 3: swprintf_s(b, L"CHECK THE CORRECTION\nRight eye closed. The screen should look black; grey haze is the leak.\nPress M to switch the correction:  now %s\nIs the haze darker and more even with it ON?          Press ENTER for the last step.", g_map.apply ? L"ON" : L"OFF"); break;
+		default: swprintf_s(b, L"LAST STEP  —  COMPARE WITH LENOVO\nThe circles are back, with your correction and edge darkening.  Tap B to switch.   Now showing:  %s\nCheck with one eye closed, then the other: which shows the faint second circle less?\nPress ESC to finish.", g_set.boe_exact ? L"LENOVO’s weaving" : L"PARALLAX, calibrated"); break;
 		}
 		return b;
 	}
@@ -291,6 +386,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 	WNDCLASSW wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = inst; wc.hCursor = LoadCursor(nullptr, IDC_ARROW); wc.lpszClassName = L"ParallaxOwnWeave";
 	RegisterClassW(&wc);
 	const int W = GetSystemMetrics(SM_CXSCREEN), H = GetSystemMetrics(SM_CYSCREEN);
+	g_W = W; g_H = H;
 	HWND hwnd = CreateWindowExW(0, wc.lpszClassName, L"Parallax own weaver test", WS_POPUP, 0, 0, W, H, nullptr, nullptr, inst, nullptr);
 	ShowWindow(hwnd, SW_SHOW); SetForegroundWindow(hwnd);
 
@@ -376,16 +472,21 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 			sum_raw = sum2_raw = sum_f = sum2_f = 0; n_stat = 0; last_stat = GetTickCount64();
 		}
 
-		const HudCB hud = { float(g_set.combo + 1), float(g_set.boe_exact ? 0 : g_set.smoothing), g_set.boe_exact ? 1.f : 0.f,
-			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, float(g_set.pattern), float(TH) / H, 0, 0, 0 };
+		HudCB hud = { float(g_set.combo + 1), float(g_set.boe_exact ? 0 : g_set.smoothing), g_set.boe_exact ? 1.f : 0.f,
+			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, float(g_set.pattern), float(TH) / H, 0, 0, 0,
+			{ g_map.round > 0 ? 1.f : 0.f, float(MAP_COLS), float(MAP_ROWS), float(MAP_BARS) }, { MAP_RECT[0], MAP_RECT[1], MAP_RECT[2], MAP_RECT[3] }, {} };
+		for (int g = 0; g < 12; ++g) hud.picks[g] = g < MAP_GROUPS ? float(g_map.pick[g]) : -1.f;
 		if (g_text_dirty)
 		{
 			render_text(step_text(), TW, TH, text_pixels);
 			ctx->UpdateSubresource(text_tex, 0, nullptr, text_pixels.data(), TW * 4, 0);
 			g_text_dirty = false;
 		}
-		const WeaveCB wcb = { lens.pixel, lens.placeheight, lens.pitch, lens.angle, lens.offset, float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
-			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, hud.phase, hud.guard };
+		const float map_mode = g_set.boe_exact ? 0.f : (g_map.round > 0 ? 1.f : (g_map.have_result && g_map.apply ? 2.f : 0.f));
+		WeaveCB wcb = { lens.pixel, lens.placeheight, lens.pitch, lens.angle, lens.offset, float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
+			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, hud.phase, hud.guard,
+			{ map_mode, float(MAP_COLS), float(MAP_ROWS), float(MAP_BARS) }, { MAP_RECT[0], MAP_RECT[1], MAP_RECT[2], MAP_RECT[3] }, { g_map.span, 0, 0, 0 }, {} };
+		for (int g = 0; g < MAP_GROUPS; ++g) wcb.map_values[g] = g_map.round > 0 ? g_map.center[g] : g_map.result[g];
 		ctx->UpdateSubresource(hud_cb, 0, nullptr, &hud, 0, 0);
 		ctx->UpdateSubresource(weave_cb, 0, nullptr, &wcb, 0, 0);
 
