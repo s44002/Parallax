@@ -77,6 +77,26 @@ eye with **refraction through the cover glass** (`0.659718` = 1/1.516, `0.758` t
   phase still varies across x).
 - A grey "cloud" that moved between screen halves as phase changed was the tell for the distance error.
 
+### Phase map, first run (2026-11-19, click-the-darkest-bar, 3x3 groups x 8 bars, 2 rounds)
+
+Settings: dist 1.00, global phase 0, smoothing 2, combo 3. Eye at about (-24, 122, 577) mm.
+Best phase per group (rows top to bottom, columns left to right; fine-round bar step 0.031):
+
+```
+-0.047  +0.047  +0.078
+-0.078  +0.047  +0.078
++0.016  -0.016  +0.016
+```
+
+- The user judged it **darker with the map applied** (M toggle) and the calibrated weave **darker than
+  Lenovo's** in the circle A/B. This is the first clear win over BOE's weaving.
+- Shape: about +0.15 phase per screen width (left to right) in the top two rows, which is the signature of an
+  eye-distance (or pitch) error. Bottom row is flat near 0. Mean +0.016, vertical trend small (-0.02).
+  The residuals of a plane fit are about +/-0.04, roughly one fine bar, so the noise level is similar.
+- Group 3 (top right) landed on the edge of its fine range in round 2 (bar 0), so that value may be clipped.
+- Open: is it repeatable (run again), and can a geometry fit (distance factor + phase offset, perhaps
+  slant) replace the per-position map so the correction holds when the head moves?
+
 ## Plan
 
 1. Translate the Windows compute shader to readable HLSL; reproduce BOE's output exactly in the test host

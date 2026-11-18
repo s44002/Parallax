@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <share.h>
 #include <string>
 #pragma comment(lib, "d3d11.lib")
 #pragma comment(lib, "dxgi.lib")
@@ -357,7 +358,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 	SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
 	char exe[MAX_PATH]; GetModuleFileNameA(nullptr, exe, MAX_PATH);
 	std::string dir(exe); dir = dir.substr(0, dir.find_last_of('\\') + 1);
-	fopen_s(&g_log, (dir + "own_weave_test.log").c_str(), "w");
+	g_log = _fsopen((dir + "own_weave_test.log").c_str(), "w", _SH_DENYNO);  // shared: readable while running
 	const long run_s = (cmd && *cmd) ? wcstol(cmd, nullptr, 10) : 0;   // optional auto-quit (smoke tests)
 
 	Etsp et;
