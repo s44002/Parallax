@@ -139,9 +139,12 @@ namespace
 	double wrap_half(double x) { return x - floor(x + 0.5); }
 
 	// Correction applied after the map is measured (cycled with M, or keys 1-4)
-	enum Corr { CORR_OFF, CORR_MAP, CORR_FIT_DIST, CORR_FIT_PITCH, CORR_N };
+	// (A lens-spacing fit is still computed and logged, but on 2026-11-19 it looked identical to the distance fit
+	// while moving, so setting 4 is now the distance fit plus the leftover per-area detail.)
+	enum Corr { CORR_OFF, CORR_MAP, CORR_FIT_DIST, CORR_FIT_DETAIL, CORR_N };
 	const wchar_t *const CORR_NAME[CORR_N] = { L"1  OFF (no correction)", L"2  CLICK MAP (your clicks, as measured)",
-		L"3  FIT: DISTANCE (follows your head)", L"4  FIT: LENS SPACING (follows your head)" };
+		L"3  FIT: DISTANCE (follows your head)", L"4  FIT + DETAIL (distance fit plus a fixed touch-up per area)" };
+	float g_resid[9] = {};   // measured map minus the distance fit, per group (CORR_FIT_DETAIL)
 	int g_corr = CORR_OFF;
 
 	// Geometry fitted to the clicked map: eye distance scale k (or lens pitch scale s), slant change dA (deg),
@@ -150,6 +153,8 @@ namespace
 	Fit g_fit[2];   // 0: distance model, 1: lens-spacing model
 	const Lens *g_lens = nullptr;
 	float g_eye_base[3] = { 0, 0, 550 };   // smoothed eye, before any correction
+
+	void log_map(const char *what, const float *v);
 
 	// CPU copy of weave.hlsl lens_phase (green subpixel), unwrapped: lens cycles at screen uv (u, v)
 	double lens_cycles(double u, double v, const float eye_in[3], double k, double s, double dA)
@@ -205,10 +210,64 @@ namespace
 			g_fit[m] = best;
 			wlog("[fit] %s: k=%.3f s=%.6f dAngle=%+.3f deg c=%+.3f rms=%.3f", m == 0 ? "distance" : "lens spacing", best.k, best.s, best.dA, best.c, best.rms);
 			for (int g = 0; g < MAP_GROUPS; ++g)
+			{
+				const double model = best.c + lens_cycles(u[g], v[g], g_map.pick_eye[g], best.k, best.s, best.dA) - base[g];
+				if (m == 0) g_resid[g] = float(wrap_half(g_map.result[g] - model));
 				wlog("[fit]   group %d at (%.2f, %.2f) eye (%.0f, %.0f, %.0f): measured %+.3f model %+.3f", g + 1, u[g], v[g],
-					g_map.pick_eye[g][0], g_map.pick_eye[g][1], g_map.pick_eye[g][2], g_map.result[g],
-					best.c + lens_cycles(u[g], v[g], g_map.pick_eye[g], best.k, best.s, best.dA) - base[g]);
+					g_map.pick_eye[g][0], g_map.pick_eye[g][1], g_map.pick_eye[g][2], g_map.result[g], model);
+			}
 		}
+		log_map("detail", g_resid);
+	}
+
+	// Saved calibration (%LOCALAPPDATA%\Parallax\weaver_calibration.ini), so the clicking is needed only once
+	std::string calib_path()
+	{
+		char *base = nullptr; size_t n = 0;
+		if (_dupenv_s(&base, &n, "LOCALAPPDATA") != 0 || !base) return {};
+		std::string p = std::string(base) + "\\Parallax";
+		free(base);
+		CreateDirectoryA(p.c_str(), nullptr);
+		return p + "\\weaver_calibration.ini";
+	}
+
+	void save_calibration()
+	{
+		FILE *f = nullptr;
+		if (fopen_s(&f, calib_path().c_str(), "w") != 0 || !f) { wlog("[calib] save failed"); return; }
+		const Fit &d = g_fit[0];
+		fprintf(f, "; Parallax weaver calibration (own_weave_test click map + geometry fit)\nversion=1\ncombo=%d\n", g_set.combo);
+		fprintf(f, "distance_scale=%.4f\nslant_delta_deg=%.4f\nphase=%.4f\nrms=%.4f\n", d.k, d.dA, d.c, d.rms);
+		fprintf(f, "detail="); for (float x : g_resid) fprintf(f, "%.4f ", x); fprintf(f, "\n");
+		fprintf(f, "map="); for (float x : g_map.result) fprintf(f, "%.4f ", x); fprintf(f, "\n");
+		fclose(f);
+		wlog("[calib] saved %s", calib_path().c_str());
+	}
+
+	bool load_calibration()
+	{
+		FILE *f = nullptr;
+		if (fopen_s(&f, calib_path().c_str(), "r") != 0 || !f) return false;
+		char line[512]; int got = 0;
+		while (fgets(line, sizeof line, f))
+		{
+			Fit &d = g_fit[0]; int combo;
+			if (sscanf_s(line, "combo=%d", &combo) == 1) { g_set.combo = combo; got |= 1; }
+			else if (sscanf_s(line, "distance_scale=%lf", &d.k) == 1) got |= 2;
+			else if (sscanf_s(line, "slant_delta_deg=%lf", &d.dA) == 1) got |= 4;
+			else if (sscanf_s(line, "phase=%lf", &d.c) == 1) got |= 8;
+			else if (sscanf_s(line, "rms=%lf", &d.rms) == 1) {}
+			else
+			{
+				float *dst = strncmp(line, "detail=", 7) == 0 ? g_resid : strncmp(line, "map=", 4) == 0 ? g_map.result : nullptr;
+				if (!dst) continue;
+				const char *s = strchr(line, '=') + 1; char *end = nullptr; int k = 0;
+				for (; k < 9; ++k) { dst[k] = strtof(s, &end); if (end == s) break; s = end; }
+				if (k == 9) got |= dst == g_resid ? 16 : 32;
+			}
+		}
+		fclose(f);
+		return got == 63;
 	}
 
 	void log_map(const char *what, const float *v)
@@ -258,8 +317,18 @@ namespace
 			return 0;
 		case WM_KEYDOWN:
 			// During the guided calibration only the keys it names do anything (no stray tuning keys)
-			if (g_step < 4 && w != VK_ESCAPE && w != VK_RETURN && !(g_step == 3 && (w == 'M' || (w >= '1' && w <= '4'))))
+			if (g_step < 4 && w != VK_ESCAPE && w != VK_RETURN && !(g_step == 3 && (w == 'M' || (w >= '1' && w <= '4'))) && !(g_step == 0 && w == 'L'))
 				return 0;
+			if (g_step == 0 && w == 'L')
+			{   // reuse the saved calibration: straight to the moving check
+				g_set = Settings(); g_set.phase = 0; g_set.smoothing = 2;
+				g_map = MapState();
+				if (!load_calibration()) { wlog("[calib] load failed"); g_text_dirty = true; return 0; }
+				g_map.have_result = true; g_corr = CORR_FIT_DIST; g_set.pattern = 1; g_step = 3;
+				wlog("[calib] loaded k=%.3f dA=%+.3f c=%+.3f", g_fit[0].k, g_fit[0].dA, g_fit[0].c);
+				log_map("map", g_map.result); log_map("detail", g_resid); log_settings("step");
+				g_text_dirty = true; return 0;
+			}
 			switch (w)
 			{
 			case VK_ESCAPE: g_quit = true; break;
@@ -285,6 +354,7 @@ namespace
 					log_map("map", g_map.result);
 					g_map.have_result = true; g_map.round = 0;
 					fit_models();
+					save_calibration();
 					g_corr = CORR_OFF;
 					g_set.pattern = 1;
 				}
@@ -395,7 +465,8 @@ void main(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : T
 		wchar_t b[1024];
 		switch (g_step)
 		{
-		case 0: swprintf_s(b, L"PARALLAX 3D CALIBRATION\nSit the way you normally play and keep roughly still.\nYou will close your RIGHT eye and click the darkest bar in each of 9 groups, twice.\nPress ENTER to start.     (ESC quits at any time)"); break;
+		case 0: swprintf_s(b, L"PARALLAX 3D CALIBRATION\nSit the way you normally play and keep roughly still.\nENTER: calibrate (close your RIGHT eye, click the darkest bar in each of 9 groups, twice)\n%s     (ESC quits at any time)",
+			GetFileAttributesA(calib_path().c_str()) != INVALID_FILE_ATTRIBUTES ? L"L: use your SAVED calibration (skips the clicking)" : L""); break;
 		case 1: case 2:
 			swprintf_s(b, L"ROUND %d of 2  —  CLICK THE DARKEST BAR IN EACH GROUP\nClose your RIGHT eye. You see 9 groups of 8 faintly glowing bars (the glow is the leak).\nIn every group, click the bar that is closest to BLACK. A dot marks your choice; click again to change it.\nRight-click undoes.   Groups done: %d of 9.   %s",
 				g_step, g_map.picked(), g_need_all ? L"Pick all 9 groups, then press ENTER." : (g_map.picked() == MAP_GROUPS ? L"All done — press ENTER." : L""));
@@ -471,6 +542,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		g_W = GetSystemMetrics(SM_CXSCREEN); g_H = GetSystemMetrics(SM_CYSCREEN);
 		for (int g = 0; g < MAP_GROUPS; ++g) { g_map.result[g] = wcstof(s, &end); s = end; g_map.pick[g] = MAP_BARS / 2; for (int i = 0; i < 3; ++i) g_map.pick_eye[g][i] = e[i]; }
 		fit_models();
+		if (wcsstr(cmd, L"save")) save_calibration();   // "fit ... save" also writes the calibration file
 		if (g_log) fclose(g_log);
 		return 0;
 	}
@@ -552,7 +624,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		for (int i = 0; i < 3; ++i) g_eye_base[i] = eye[i];
 		// Active correction (after the map is measured)
 		const bool corr_on = !g_set.boe_exact && g_map.have_result && g_map.round == 0;
-		const Fit *fit = corr_on && g_corr == CORR_FIT_DIST ? &g_fit[0] : corr_on && g_corr == CORR_FIT_PITCH ? &g_fit[1] : nullptr;
+		const Fit *fit = corr_on && (g_corr == CORR_FIT_DIST || g_corr == CORR_FIT_DETAIL) ? &g_fit[0] : nullptr;
 		if (!g_set.boe_exact)
 		{
 			// Distance correction: scale along the line from the camera (panel-space origin of the tracker) to the eye
@@ -579,12 +651,12 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 			ctx->UpdateSubresource(text_tex, 0, nullptr, text_pixels.data(), TW * 4, 0);
 			g_text_dirty = false;
 		}
-		const float map_mode = g_set.boe_exact ? 0.f : (g_map.round > 0 ? 1.f : (corr_on && g_corr == CORR_MAP ? 2.f : 0.f));
+		const float map_mode = g_set.boe_exact ? 0.f : (g_map.round > 0 ? 1.f : (corr_on && (g_corr == CORR_MAP || g_corr == CORR_FIT_DETAIL) ? 2.f : 0.f));
 		WeaveCB wcb = { lens.pixel, lens.placeheight, float(lens.pitch * (fit ? fit->s : 1.0)), float(lens.angle + (fit ? fit->dA : 0.0)), lens.offset,
 			float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
 			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, float(hud.phase + (fit ? fit->c : 0.0)), hud.guard,
 			{ map_mode, float(MAP_COLS), float(MAP_ROWS), float(MAP_BARS) }, { MAP_RECT[0], MAP_RECT[1], MAP_RECT[2], MAP_RECT[3] }, { g_map.span, 0, 0, 0 }, {} };
-		for (int g = 0; g < MAP_GROUPS; ++g) wcb.map_values[g] = g_map.round > 0 ? g_map.center[g] : g_map.result[g];
+		for (int g = 0; g < MAP_GROUPS; ++g) wcb.map_values[g] = g_map.round > 0 ? g_map.center[g] : g_corr == CORR_FIT_DETAIL ? g_resid[g] : g_map.result[g];
 		ctx->UpdateSubresource(hud_cb, 0, nullptr, &hud, 0, 0);
 		ctx->UpdateSubresource(weave_cb, 0, nullptr, &wcb, 0, 0);
 

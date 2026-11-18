@@ -99,6 +99,16 @@ Best phase per group (rows top to bottom, columns left to right; fine-round bar 
   by-eye best of 1.06, so the eye tracker probably underestimates distance by ~5-6% (an IPD/face-size
   assumption would do this). A lens-pitch scale (s = 0.999938) fits equally well at one distance; the
   "check while moving" step (settings 3 vs 4) tells them apart. The bottom row fits worst.
+- **Second run (same day)**: map `-0.078 +0.047 +0.109 | -0.078 +0.016 +0.078 | +0.016 -0.016 +0.016`,
+  within one fine bar of run 1 everywhere, so the clicking is repeatable. Fit k = 1.072, rms 0.027.
+  Both runs averaged: **k = 1.061**, c = +0.021, slant change ~0. Saved to
+  `%LOCALAPPDATA%\Parallax\weaver_calibration.ini` (distance_scale, phase, per-area detail, map).
+- User verdict while moving: the fitted settings (distance and lens spacing) beat both OFF and the static
+  click map. Distance and spacing looked the same, but at one head angle the distance fit made the ghost
+  circle completely black. So the distance model is the one to keep.
+- Systematic misfit in both runs: the bottom row is flat (the model expects a left-to-right slope), so bottom
+  left reads about +0.06 against the model. The "FIT + DETAIL" setting adds the leftover per area as a
+  fixed screen-space touch-up on top of the head-tracked fit.
 - Open: is it repeatable (run again), and can a geometry fit (distance factor + phase offset, perhaps
   slant) replace the per-position map so the correction holds when the head moves?
 
