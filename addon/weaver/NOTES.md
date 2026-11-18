@@ -1,0 +1,73 @@
+# Own weaver: research notes
+
+Goal: Parallax interleaves the left/right images itself instead of BOE's game weaver (ETDX via Lenovo's
+GameBridge), so we control eye-position smoothing, boundary handling and calibration.
+
+## Why
+
+`addon/test/weave_test.ps1` (known left/right pattern through Lenovo's GameBridge + ETDX weaver):
+
+- With one eye closed, the other eye's circle stays visible (dimmer) and **flickers**, more with head motion.
+- Same with Lenovo's ReShade 6.2 build, and **the same in Lenovo's 3D Media Player** (ETSP path, own weaving),
+  so the leak is the panel + BOE's weaving approach, not Parallax.
+- Eye-prediction delay (`EyePreDelay.ini`, 0–65) barely changes it; GameBridge only reads two digits of it.
+- Static crosstalk cancellation (`parallax/payload/ParallaxDeghost.fx`) shifts the ghost's colour instead of
+  removing it, because the leak varies frame to frame with tracking jitter.
+
+## BOE's SDK (from Lenovo 3D Studio's `SOT.dll`, namespace `BOE.SOT`)
+
+Eye tracking + panel access: `Runtime_BOE_18NBSDK_ETSP.dll` (ships in 3D Studio / Model Viewer / Media Player),
+cdecl, talks to `BOE3DService` over `\\.\pipe\boe3dservicepipe`:
+
+```c
+int  BOE_ET_initET(const char *logpath, int posPredictDelay, int loglevel);   // 1 = ok
+void BOE_ET_openET(bool debug);   void BOE_ET_closeET();   void BOE_ET_releaseET();
+int  BOE_ET_getEyePoints(float out[9]);      // L xyz, R xyz, middle xyz (camera space, mm)
+int  BOE_SP_getDeviceParam(float out[6]);    // pitch, pixel, placeheight, offset, angle(deg), zadd
+int  BOE_SP_getWholeMat(float out[6]);       // calibration rot (deg xyz), pos (mm)
+int  BOE_SP_getSixthParam(double out[8]);    // refraction-corrected set; [6] == 10000 -> use *_RC shader
+void BOE_SP_set3DMode(bool open);  int BOE_SP_get3DMode();   // lens on/off
+int  BOE_ET_getPupillaryDistance(float *out); void BOE_ET_setPupillaryDistance(float mm);
+int  BOE_ET_get3DMonitorInfo(int *index, int *left, int *right, int *top, int *bottom);
+void BOE_ET_setCallback(void (*cb)(int type, int status, float *points, const char *msg));
+```
+
+Eye middle used for weaving = `M * (x, y, z, 1)` with `M` from WholeMat (ZYX Euler, see FPCAHelper.GetMat),
+then `z += zadd`.
+
+This unit (`addon/weaver/etsp_probe.cpp`, 2026-11-18): pitch 0.161989, pixel 0.100980, placeheight 0.755,
+offset 0.000586, angle 9.066197°, zadd 0.36; WholeMat all zero (identity); SixthParam all zero (standard shader).
+One lens = 0.162 / 0.101 = 1.60 px = 4.8 subpixels, i.e. ~2.4 subpixels per eye: a very tight 2-view design.
+Tracked eyes ~540–590 mm away, eye spacing ~64 mm (matches the IPD calibration).
+
+## Weaving shader
+
+Stored in `StandaloneWindows64ShadersCSharp.cs` / `AndroidShadersCSharp.cs` as a UnityFS bundle written as
+`"85_110_..."`. Extract with the scratch `unityfs_extract.py` (LZ4/LZMA UnityFS parser) and disassemble the
+Windows DXBC with `dxbc_disasm.py` (`D3DDisassemble`).
+
+Android GLSL (simplified model) per subpixel (R,G,B at x*pixel - {5/6, 1/2, 1/6}*pixel):
+
+```
+ex   = Position.x + Position.y / tan(90° - angle)          // eye x moved along the slant
+H    = placeheight + Position.z
+P    = H * pitch / Position.z                               // lens pitch projected from the eye
+ex2  = ex + (offset - ex) * H / Position.z
+s    = tan(angle) * pixel * (y - Height/2) + Width*pixel/2 + ex2 - P/2
+f    = frac((subpixel_x + P - P * frac(s / P)) / P)
+view = f < 0.5 ? first : second                              // hard switch, no blending
+```
+
+Windows `dynamicinterweaving_eye.compute` (cs_5_0, ~800 instructions) is more complete: per-pixel ray from the
+eye with **refraction through the cover glass** (`0.659718` = 1/1.516, `0.758` thickness-like constant),
+3x3 box-filtered texture sampling (`0.111111` weights), separate Left/Right textures and NLayoutMode
+(Normal/Reverse; BOE.SOT defaults to Reverse). To be translated back to HLSL before reuse.
+
+## Plan
+
+1. Translate the Windows compute shader to readable HLSL; reproduce BOE's output exactly in the test host
+   (A/B by eye against 3D Media Player: should look identical, leak included).
+2. Add what BOE lacks: eye smoothing (One-Euro filter), guard band at view boundaries, live offset fine-tune.
+3. Re-run the weave test pattern with the user.
+4. If clearly better: weave inside Parallax's ReShade add-on instead of GameBridge (needs `set3DMode` +
+   eye tracking from ETSP, no Game Engine beacon).
