@@ -9,7 +9,9 @@
 //   cyan marker  = phase shift on a bar (centre = 0)
 //   yellow bar   = cross-fade band width; magenta when the guard (darkening) is on
 //
-// Keys: C next orientation combo   S smoothing   B BOE-exact on/off   Left/Right phase shift
+// Keys: P pattern (circles / leak: left black + right white / leak: left white + right black)
+//       E eye order   C next orientation combo (default 3: x normal, y flipped, as found on this panel)
+//       S smoothing   B BOE-exact on/off   Left/Right phase shift
 //       Up/Down band width   G guard on/off   Esc: quit (a click only focuses the window)
 // Every change and periodic eye statistics go to own_weave_test.log next to the exe.
 #include <Windows.h>
@@ -98,15 +100,15 @@ namespace
 		}
 	};
 
-	struct Settings { int combo = 0; int smoothing = 1; bool boe_exact = false; float phase = 0; float band = 0.05f; bool guard = false; };
+	struct Settings { int combo = 2; int pattern = 0; int smoothing = 1; bool boe_exact = false; float phase = 0; float band = 0.05f; bool guard = false; };
 
 	bool g_quit = false;
 	Settings g_set;
 
 	void log_settings(const char *why)
 	{
-		wlog("[%s] combo=%d (xs=%d ys=%d reverse=%d) smoothing=%d boe_exact=%d phase=%.3f band=%.3f guard=%d", why,
-			g_set.combo + 1, (g_set.combo & 1) ? -1 : 1, (g_set.combo & 2) ? -1 : 1, (g_set.combo & 4) ? 0 : 1,
+		wlog("[%s] pattern=%d combo=%d (xs=%d ys=%d reverse=%d) smoothing=%d boe_exact=%d phase=%.3f band=%.3f guard=%d", why,
+			g_set.pattern, g_set.combo + 1, (g_set.combo & 1) ? -1 : 1, (g_set.combo & 2) ? -1 : 1, (g_set.combo & 4) ? 0 : 1,
 			g_set.smoothing, g_set.boe_exact, g_set.phase, g_set.band, g_set.guard);
 	}
 
@@ -121,6 +123,8 @@ namespace
 			{
 			case VK_ESCAPE: g_quit = true; break;
 			case 'C': g_set.combo = (g_set.combo + 1) % 8; log_settings("combo"); break;
+			case 'E': g_set.combo ^= 4; log_settings("eye_order"); break;
+			case 'P': g_set.pattern = (g_set.pattern + 1) % 3; log_settings("pattern"); break;
 			case 'S': g_set.smoothing = (g_set.smoothing + 1) % 3; log_settings("smoothing"); break;
 			case 'B': g_set.boe_exact = !g_set.boe_exact; log_settings("boe_exact"); break;
 			case 'G': g_set.guard = !g_set.guard; log_settings("guard"); break;
@@ -136,7 +140,7 @@ namespace
 
 	// Side-by-side test pattern + HUD (identical in both eyes)
 	const char PATTERN_HLSL[] = R"(
-cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, pad; };
+cbuffer Hud : register(b0) { float Combo, Smoothing, BoeExact, Phase, Band, Guard, Aspect, Pattern; };
 float box(float2 p, float2 h) { return all(abs(p) < h) ? 1.0 : 0.0; }
 float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 {
@@ -149,6 +153,8 @@ float4 main(float4 vpos : SV_Position, float2 uv : TEXCOORD) : SV_Target
 	if (box(p - float2(0, -0.05), float2(0.004, 0.07)) + box(p - float2(0, -0.05), float2(0.07, 0.004)) > 0) col = 1.0;
 	const float disparity = 0.0125;
 	if (box(p - float2(right ? -disparity : disparity, 0.30), float2(0.07, 0.07)) > 0) col = float3(1.0, 0.82, 0.2);
+	// Leak screens: one eye pure black, the other pure white; the haze seen in the black eye is the leak
+	if (Pattern > 0.5) col = (Pattern < 1.5) == right ? 1.0 : 0.0;
 	// HUD
 	for (int i = 0; i < 8; ++i) if (i < Combo && length(p - float2((i - (Combo - 1) * 0.5) * 0.06, -0.45)) < 0.018) col = 1.0;
 	for (int j = 0; j < 2; ++j) if (j < Smoothing && length(p - float2(-0.30 + j * 0.05, -0.39)) < 0.015) col = float3(0.3, 1.0, 0.3);
@@ -292,7 +298,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int)
 		}
 
 		const HudCB hud = { float(g_set.combo + 1), float(g_set.boe_exact ? 0 : g_set.smoothing), g_set.boe_exact ? 1.f : 0.f,
-			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, 0 };
+			g_set.boe_exact ? 0.f : g_set.phase, g_set.boe_exact ? 0.05f : g_set.band, (!g_set.boe_exact && g_set.guard) ? 1.f : 0.f, float(W) / H, float(g_set.pattern) };
 		const WeaveCB wcb = { lens.pixel, lens.placeheight, lens.pitch, lens.angle, lens.offset, float(W), float(H), (g_set.combo & 4) ? 0.f : 1.f,
 			{ eye[0], eye[1], eye[2] }, hud.band, (g_set.combo & 1) ? -1.f : 1.f, (g_set.combo & 2) ? -1.f : 1.f, hud.phase, hud.guard };
 		ctx->UpdateSubresource(hud_cb, 0, nullptr, &hud, 0, 0);
