@@ -26,7 +26,7 @@ struct alignas(16) BoeCB   // layout from the bundle: Pixel 0, PlaceHeight 4, Pi
 	UINT tex_layout, ltw, lth, rtw;
 	UINT rth, pad1, pad2, pad3;
 };
-struct alignas(16) OurCB { float pixel, placeheight, pitch, angle, offset, width, height, reverse, eye[3], band, xsign, ysign, phase, guard; };
+struct alignas(16) OurCB { float pixel, placeheight, pitch, angle, offset, width, height, reverse, eye[3], band, xsign, ysign, phase, guard; float map[24]; };   // map zeroed = off
 
 int main(int argc, char **argv)
 {
@@ -102,7 +102,7 @@ int main(int argc, char **argv)
 			ctx->CSSetUnorderedAccessViews(0, 1, &null_uav, nullptr);
 			ctx->CSSetShaderResources(0, 2, null_srv);
 
-			const OurCB o = { pixel, placeheight, pitch, angle, offset, float(W), float(H), layout ? 1.f : 0.f, { e[0], e[1], e[2] }, 0.05f, 1, 1, 0, 0 };
+			const OurCB o = { pixel, placeheight, pitch, angle, offset, float(W), float(H), layout ? 1.f : 0.f, { e[0], e[1], e[2] }, 0.05f, 1, 1, 0, 0, {} };
 			ctx->UpdateSubresource(cb_ours, 0, nullptr, &o, 0, 0);
 			ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 			ctx->RSSetViewports(1, &vp);

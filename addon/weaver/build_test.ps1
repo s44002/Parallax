@@ -1,11 +1,11 @@
-# Builds the own-weaver test into %TEMP%\parallax-own-weave and optionally runs it.
+# Builds the own-weaver test into addon\weaver\.build\own-weave and optionally runs it.
 #   .\addon\weaver\build_test.ps1            # build only
 #   .\addon\weaver\build_test.ps1 -Run       # build and run until Esc/click
 #   .\addon\weaver\build_test.ps1 -Run -Seconds 6   # auto-quit (smoke test)
 param([switch] $Run, [int] $Seconds = 0)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-$out = Join-Path $env:TEMP 'parallax-own-weave'
+$out = Join-Path $here '.build\own-weave'
 New-Item -ItemType Directory -Force $out | Out-Null
 $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer"
 $vs = & "$installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

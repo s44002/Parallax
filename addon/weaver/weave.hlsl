@@ -23,6 +23,11 @@ cbuffer WeaveParams : register(b0)
 	float YSign;
 	float PhaseShift;
 	float Guard;
+	// Phase map (Parallax calibration). Off = BOE behaviour.
+	float4 MapGrid;      // x mode: 0 off, 1 bars (each bar a different phase), 2 correction; y cols, z rows, w bars per group
+	float4 MapRect;      // grid area in screen uv: x0, y0, x1, y1
+	float4 MapSpan;      // x phase range covered by one group's bars
+	float4 MapValues[3]; // per group (row-major, 9 used): centre phase for bars, measured best phase for correction
 };
 
 Texture2D<float4> Sbs : register(t0);
@@ -41,6 +46,32 @@ float3 box3(int2 c, int x0, int x1, int h)
 	return acc * 0.111111;
 }
 
+float map_value(int i) { return MapValues[i >> 2][i & 3]; }
+
+// Extra phase from the calibration map at this pixel
+float map_phase(int2 pix)
+{
+	if (MapGrid.x < 0.5) return 0.0;
+	const float2 uv = (float2(pix) + 0.5) / float2(Width, Height);
+	const float2 q = (uv - MapRect.xy) / (MapRect.zw - MapRect.xy);
+	const int cols = (int)MapGrid.y, rows = (int)MapGrid.z;
+	if (MapGrid.x < 1.5)
+	{
+		if (any(q < 0.0) || any(q >= 1.0)) return 0.0;
+		const int col = (int)(q.x * cols), row = (int)(q.y * rows);
+		const int bar = (int)(frac(q.x * cols) * MapGrid.w);
+		return map_value(row * cols + col) + (bar - (MapGrid.w - 1.0) * 0.5) * MapSpan.x / MapGrid.w;
+	}
+	// Correction: bilinear between group centres, held constant beyond the outer centres
+	const float2 g = clamp(q * float2(cols, rows) - 0.5, 0.0, float2(cols - 1, rows - 1));
+	const int2 g0 = (int2)floor(g);
+	const int2 g1 = min(g0 + 1, int2(cols - 1, rows - 1));
+	const float2 f = g - g0;
+	const float top = lerp(map_value(g0.y * cols + g0.x), map_value(g0.y * cols + g1.x), f.x);
+	const float bottom = lerp(map_value(g1.y * cols + g0.x), map_value(g1.y * cols + g1.x), f.x);
+	return lerp(top, bottom, f.y);
+}
+
 // Phase of one subpixel under its lens, seen from the eye through the cover glass (0..1)
 float lens_phase(float subpixel, int2 pix)
 {
@@ -54,7 +85,7 @@ float lens_phase(float subpixel, int2 pix)
 	const float rx = px + (px < Eye.x ? 1.0 : -1.0) * abs(dx) * shift / d;
 	const float ry = py + (py < Eye.y ? 1.0 : -1.0) * abs(dy) * shift / d;
 	const float v = rx - (Offset - ry * tan(radians(Angle)));
-	return frac(v / Pitch + PhaseShift);
+	return frac(v / Pitch + PhaseShift + map_phase(pix));
 }
 
 // BOE: "first" image where |w| < 0.45, "second" where |w| > 0.55, cosine cross-fade in linear light between
