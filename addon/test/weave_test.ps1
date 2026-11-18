@@ -14,6 +14,7 @@ param(
     [ValidateSet('official', 'lenovo')] [string] $ReShade = 'official',
     [ValidateSet('game', 'studio')] [string] $Predictor = 'game',
     [int[]] $Delays = @(),
+    [double[]] $Crosstalk = @(),   # e.g. -Crosstalk 0,0.08,0.15,0.25: ghost-reduction strength per run
     [int] $Seconds = 90
 )
 $ErrorActionPreference = 'Stop'
@@ -52,6 +53,7 @@ if ($ReShade -eq 'lenovo') {
     Copy-Item $official.FullName "$work\dxgi.dll"
 }
 Copy-Item "$here\WeaveTest.fx" "$work\SuperDepth3D.fx"
+Copy-Item "$root\parallax\payload\ParallaxDeghost.fx" $work
 $ini = Get-Content "$lenovo\Config\Default\ReShade.ini"
 $ini = $ini -replace '^EffectSearchPaths=.*', 'EffectSearchPaths=.\' -replace '^TextureSearchPaths=.*', 'TextureSearchPaths=.\' `
             -replace '^IntermediateCachePath=.*', "IntermediateCachePath=$work\cache" -replace '^PresetPath=.*', 'PresetPath=.\ReShadePreset.ini' `
@@ -64,13 +66,20 @@ $py = Join-Path $root '.venv\Scripts\python.exe'
 $beacon = Start-Process $py -ArgumentList '-m', 'parallax', 'beacon' -WorkingDirectory $root -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Milliseconds 800
-    $runs = if ($Delays.Count) { $Delays } else { @($null) }
+    # One run per delay or per ghost-reduction strength (dots at the top = run number)
+    $runs = if ($Delays.Count) { $Delays } elseif ($Crosstalk.Count) { $Crosstalk } else { @($null) }
     for ($i = 0; $i -lt $runs.Count; $i++) {
-        $preset = @('Techniques=SuperDepth3D@SuperDepth3D.fx', 'TechniqueSorting=SuperDepth3D@SuperDepth3D.fx')
+        $techs = 'SuperDepth3D@SuperDepth3D.fx' + $(if ($Crosstalk.Count) { ',ParallaxDeghost@ParallaxDeghost.fx' } else { '' })
+        $preset = @("Techniques=$techs", "TechniqueSorting=$techs")
         if ($null -ne $runs[$i]) {
-            Set-Content "$work\EyePreDelay.ini" "Delay=$($runs[$i]),1,0,0" -Encoding ascii
             $preset += @('', '[SuperDepth3D.fx]', "RunIndex=$($i + 1)")
-            Write-Host "Run $($i + 1): Delay=$($runs[$i])"
+            if ($Delays.Count) {
+                Set-Content "$work\EyePreDelay.ini" "Delay=$($runs[$i]),1,0,0" -Encoding ascii
+                Write-Host "Run $($i + 1): Delay=$($runs[$i])"
+            } else {
+                $preset += @('', '[ParallaxDeghost.fx]', ('Crosstalk={0:0.000000}' -f $runs[$i]))
+                Write-Host "Run $($i + 1): Ghost reduction=$($runs[$i])"
+            }
         }
         [IO.File]::WriteAllLines("$work\ReShadePreset.ini", $preset)
         $host_ = Start-Process "$work\host.exe" -ArgumentList '--fullscreen', $Seconds -WorkingDirectory $work -PassThru

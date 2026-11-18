@@ -10,6 +10,9 @@
 // into the wrong eye). The wrong circle bright = views reaching the wrong eyes.
 
 uniform float timer < source = "timer"; >;
+// Unused here; present so the Parallax panel treats this stand-in as SuperDepth3D (its test hook waits for them).
+uniform float Divergence < ui_type = "slider"; ui_min = 0.0; ui_max = 100.0; > = 0.0;
+uniform float Zero_Parallax_Distance < ui_type = "slider"; ui_min = 0.0; ui_max = 0.25; > = 0.0;
 uniform int RunIndex < ui_type = "slider"; ui_min = 0; ui_max = 9; > = 0; // set per run by weave_test.ps1; shown as dots
 
 void VS(in uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv : TEXCOORD)
