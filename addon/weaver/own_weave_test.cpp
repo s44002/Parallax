@@ -10,7 +10,7 @@
 //   yellow bar   = cross-fade band width; magenta when the guard (darkening) is on
 //
 // Keys: C next orientation combo   S smoothing   B BOE-exact on/off   Left/Right phase shift
-//       Up/Down band width   G guard on/off   Esc or click: quit
+//       Up/Down band width   G guard on/off   Esc: quit (a click only focuses the window)
 // Every change and periodic eye statistics go to own_weave_test.log next to the exe.
 #include <Windows.h>
 #include <d3d11.h>
@@ -115,7 +115,7 @@ namespace
 		switch (m)
 		{
 		case WM_DESTROY: PostQuitMessage(0); return 0;
-		case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: g_quit = true; return 0;
+		case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: SetForegroundWindow(h); SetFocus(h); return 0;   // click = focus; only Esc quits
 		case WM_KEYDOWN:
 			switch (w)
 			{
