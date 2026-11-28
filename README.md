@@ -52,14 +52,14 @@ are [below](#research-our-own-weaver).
 
 ```mermaid
 flowchart LR
-    P["Parallax launcher<br/>(Python + React UI)"] -- copies files, starts game --> G[Game]
+    P["Parallax launcher<br/>(Python + React UI)"] -->|"copies files, starts game"| G[Game]
     G --> R["ReShade<br/>(proxy dxgi.dll / d3d11.dll)"]
     R --> S["SuperDepth3D<br/>depth buffer to left/right views"]
     S --> B["Lenovo GameBridge add-on"]
     B --> W["BOE weaver<br/>eye-tracked interleaving"]
     W --> D[("Lenticular panel")]
     R -.-> X["Parallax panel add-on<br/>(Insert)"]
-    P -. "Game Engine beacon window" .-> B
+    P -.->|"Game Engine beacon window"| B
 ```
 
 1. ReShade is loaded into the game as a proxy DLL. SuperDepth3D turns the game's depth buffer into a
