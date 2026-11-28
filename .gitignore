@@ -6,3 +6,5 @@ dist/
 Parallax.exe
 ui/node_modules/
 addon/weaver/.build/
+.pytest_cache/
+*.tsbuildinfo

@@ -1,13 +1,20 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "parallax"
 version = "0.1.0"
 description = "Glasses-free 3D launcher for any DirectX 11/12 game on the Lenovo Legion 9i (BOE lenticular panel)"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Shreyas Santosh Chandavarkar" }]
 requires-python = ">=3.11"
 dependencies = ["pywebview>=5.0", "psutil>=5.9"]
+
+[project.urls]
+Repository = "https://github.com/s44002/Parallax"
 
 [project.gui-scripts]
 parallax = "parallax.__main__:main"
